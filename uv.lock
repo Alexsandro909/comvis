@@ -627,7 +627,7 @@ requires-dist = [
     { name = "pillow" },
     { name = "plotly" },
     { name = "scikit-learn" },
-    { name = "streamlit" },
+    { name = "streamlit", specifier = ">=1.67" },
 ]
 
 [package.metadata.requires-dev]

@@ -10,7 +10,7 @@ dependencies = [
     "Pillow",
     "plotly",
     "scikit-learn",
-    "streamlit",
+    "streamlit>=1.67",
 ]
 
 [dependency-groups]
