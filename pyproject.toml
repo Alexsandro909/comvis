@@ -1,0 +1,24 @@
+[project]
+name = "streetchange"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "joblib",
+    "numpy",
+    "opencv-python",
+    "pandas",
+    "Pillow",
+    "plotly",
+    "scikit-learn",
+    "streamlit>=1.67",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["uv_build>=0.10.8,<0.11"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

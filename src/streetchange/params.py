@@ -1,0 +1,42 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .types import Variant
+
+
+@dataclass(frozen=True)
+class Params:
+    working_long_side: int = 1024
+    min_inliers: int = 15
+    min_overlap: float = 0.5
+    border_erode_px: int = 2
+    suppress_overlap: float = 0.5
+    blur_ksize: int = 5
+    diff_threshold: int = 25
+    morph_ksize: int = 3
+
+    def to_dict(self) -> dict[str, int | float]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict[str, int | float]) -> Params:
+        return cls(**{f.name: d[f.name] for f in fields(cls) if f.name in d})
+
+    def id(self) -> str:
+        payload = json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:8]
+
+
+def load_params(variant: Variant, path: str | Path = "params/tuned.json") -> Params:
+    try:
+        with Path(path).open(encoding="utf-8") as file:
+            tuned = json.load(file)
+    except FileNotFoundError:
+        return Params()
+    return Params.from_dict(tuned.get(variant, {}))
