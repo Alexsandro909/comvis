@@ -3,9 +3,10 @@ from time import perf_counter
 import cv2
 import numpy as np
 
+from ._regions import extract_regions
 from ._registration import register
 from .params import Params, load_params
-from .types import Analysis, ChangeRegion, FeatureDetector, TransientObjectDetector, Variant
+from .types import Analysis, FeatureDetector, TransientObjectDetector, Variant
 
 
 def analyze(
@@ -40,16 +41,16 @@ def analyze(
             working_before, working_after, detector, params
         )
 
-    mask, difference = _compare_brightness(working_before, warped_after, params)
+    mask, scores = _compare_brightness(working_before, warped_after, params)
     mask[~valid] = 0
-    regions = _extract_regions(mask, difference)
+    mask, regions = extract_regions(mask, scores, params)
 
     return Analysis(
         variant=variant,
         detector=detector if variant == Variant.PLAIN else None,
         before=working_before,
         warped_after=warped_after,
-        mask=mask.astype(bool),
+        mask=mask,
         valid=valid,
         regions=regions,
         registration=registration,
@@ -71,25 +72,7 @@ def _compare_brightness(
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (params.morph_ksize, params.morph_ksize))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
-    return mask, difference
-
-
-def _extract_regions(mask: np.ndarray, difference: np.ndarray) -> list[ChangeRegion]:
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
-    regions = []
-    for label in range(1, count):
-        x, y, width, height, area = map(int, stats[label])
-        crop = np.s_[y:y + height, x:x + width]
-        region_mask = labels[crop] == label
-        regions.append(ChangeRegion(
-            bbox=(x, y, width, height),
-            area=area,
-            score=float(difference[crop][region_mask].mean() / 255),
-            mask=region_mask,
-        ))
-    regions.sort(key=lambda region: region.score, reverse=True)
-
-    return regions
+    return mask.astype(bool), difference.astype(np.float32) / 255
 
 
 def _resize(image: np.ndarray, size: tuple[int, int]) -> np.ndarray:

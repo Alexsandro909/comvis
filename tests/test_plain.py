@@ -73,3 +73,21 @@ def test_plain_keeps_changes_when_registration_has_too_few_inliers():
     assert 0 < result.registration.inlier_count < params.min_inliers
     assert result.low_confidence
     assert len(result.regions) == 1
+
+
+@pytest.mark.parametrize("variant", [Variant.BASELINE, Variant.PLAIN])
+def test_analysis_drops_small_and_thin_regions_from_the_mask(variant):
+    before = np.full((240, 320, 3), 64, dtype=np.uint8)
+    after = paste_square(paste_square(before, 40, 40, 7), 100, 70, 40)
+    after[150:152, 20:170] = 230
+    params = Params(working_long_side=320, blur_ksize=1, morph_ksize=1)
+
+    result = analyze(before, after, variant=variant, params=params)
+
+    assert [region.bbox for region in result.regions] == [(100, 70, 40, 40)]
+    assert result.mask.sum() == 1600
+
+    smaller = analyze(before, after, variant=variant,
+                      params=Params(working_long_side=320, min_region_area=40, blur_ksize=1, morph_ksize=1))
+    assert {region.area for region in smaller.regions} == {49, 1600}
+    assert smaller.mask.sum() == 1649
