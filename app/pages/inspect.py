@@ -29,7 +29,7 @@ height, width = before.shape[:2]
 mask = cv2.resize(result.mask.astype(np.uint8), (width, height), interpolation=cv2.INTER_NEAREST)
 rows = []
 for rank, region in enumerate(result.regions, start=1):
-    x, y, box_width, box_height = map_bbox(region.bbox, result.scale)
+    x, y, box_width, box_height = map_bbox(region.bbox, result.scale, original_size=(width, height))
     right = min(width - 1, x + max(1, box_width) - 1)
     bottom = min(height - 1, y + max(1, box_height) - 1)
     cv2.rectangle(overlay, (x, y), (right, bottom), (0, 190, 255), 2)
