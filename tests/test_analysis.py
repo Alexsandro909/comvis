@@ -29,3 +29,15 @@ def test_baseline_reports_the_pasted_square():
     assert analysis.registration is None
     assert analysis.suppressed == []
     assert analysis.low_confidence is False
+
+
+def test_baseline_reports_no_change_for_an_identical_image_pair():
+    before = textured_scene(400, 640)
+
+    analysis = analyze(before, before.copy(), variant=Variant.BASELINE)
+
+    assert analysis.before.shape == (1024, 640, 3)
+    assert analysis.warped_after.shape == analysis.before.shape
+    assert analysis.scale == 0.625
+    assert analysis.regions == []
+    assert not analysis.mask.any()

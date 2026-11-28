@@ -21,3 +21,23 @@ def paste_square(
     after = image.copy()
     after[y:y + side, x:x + side] = color
     return after
+
+
+def warp(before: np.ndarray, h_true: np.ndarray) -> np.ndarray:
+    """Make an After from a known After-to-Before homography."""
+    height, width = before.shape[:2]
+    return cv2.warpPerspective(
+        before, h_true, (width, height), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP
+    )
+
+
+def shadow(
+    image: np.ndarray, polygon: list[tuple[int, int]], *, strength: float = 0.4
+) -> np.ndarray:
+    """Darken the pixels inside a polygon by the given fraction."""
+    mask = np.zeros(image.shape[:2], dtype=np.uint8)
+    cv2.fillPoly(mask, [np.asarray(polygon, dtype=np.int32)], 1)
+    affected = mask != 0
+    after = image.copy()
+    after[affected] = np.rint(after[affected] * (1 - strength)).astype(np.uint8)
+    return after
