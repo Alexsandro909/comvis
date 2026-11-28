@@ -2,6 +2,7 @@
 
 from .analysis import analyze
 from .params import Params, load_params
+from .photos import load_photo, map_bbox
 from .types import (
     Analysis,
     ChangeRegion,
@@ -31,4 +32,6 @@ __all__ = [
     "Variant",
     "analyze",
     "load_params",
+    "load_photo",
+    "map_bbox",
 ]
