@@ -137,25 +137,30 @@ if run.get("created") and geometric_path.is_file():
         provenance = json.loads(geometric_path.with_suffix(".json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         pass
-if not run.get("created") or provenance.get("created") != run["created"]:
+if not run.get("created") or not isinstance(provenance, dict) or provenance.get("created") != run["created"]:
     st.info("No saved geometric experiment results. Run `uv run python scripts/evaluate.py`.")
 else:
     data = pd.read_csv(geometric_path)
+    if "dataset" not in data.columns:
+        fallback = next(iter(provenance["datasets"])) if len(provenance["datasets"]) == 1 else "Unknown dataset"
+        pair_ids = data["pair_id"].str.partition("/")
+        dataset, separator = pair_ids[0], pair_ids[1]
+        data["dataset"] = dataset.where(separator == "/", fallback)
     data["success"] = data["success"].astype(str).str.lower().eq("true")
     data["corner_error_px"] = pd.to_numeric(data["corner_error_px"], errors="coerce").replace([np.inf, -np.inf], np.nan)
     counts = ", ".join(f"{DATASET_NAMES.get(dataset, dataset)}: {count}" for dataset, count in provenance["datasets"].items())
     st.caption(f"Created {provenance['created']}; dev Image Pairs: {counts}. "
                "Perturbed at working resolution. Failed Registration counts against success rate; "
                "mean corner error excludes failures without an estimate.")
-    for kind, group in data.groupby("kind", sort=False):
-        st.markdown(f"**{kind.capitalize()}**")
+    for (dataset, kind), group in data.groupby(["dataset", "kind"], sort=False):
+        st.markdown(f"**{DATASET_NAMES.get(dataset, dataset)}: {kind.capitalize()}**")
         means = group.groupby(["detector", "magnitude"], as_index=False).agg(
             corner_error_px=("corner_error_px", "mean"), success=("success", "mean"))
         for metric, label in (("corner_error_px", "Mean corner error (px)"),
                               ("success", "Registration success rate")):
             fig = px.line(means, x="magnitude", y=metric, color="detector", markers=True,
                           labels={"magnitude": "Magnitude", metric: label, "detector": "Feature detector"})
-            st.plotly_chart(fig, width="stretch")
+            st.plotly_chart(fig, width="stretch", key=f"geometric-{dataset}-{kind}-{metric}")
 
 
 show_photometric(root / synthetic_folder / "photometric.csv", run)
