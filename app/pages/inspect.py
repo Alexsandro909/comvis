@@ -64,7 +64,7 @@ before, after, dataset_pair = _select_image_pair()
 # Analysis controls apply to both uploaded and dataset Image Pairs.
 variant_column, detector_column = st.columns(2)
 with variant_column:
-    variant = st.selectbox("Pipeline Variant", [Variant.BASELINE, Variant.PLAIN],
+    variant = st.selectbox("Pipeline Variant", list(Variant), index=list(Variant).index(Variant.ROBUST),
                            format_func=lambda value: value.value.title())
 with detector_column:
     detector = st.selectbox("Feature detector", list(FeatureDetector),

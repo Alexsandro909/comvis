@@ -24,6 +24,13 @@ class Params:
     ransac_threshold_px: float = 3.0
     max_features: int = 2000
     min_region_area: int = 100
+    robust_search_radius: int = 2
+    robust_gradient_floor: float = 0.25
+    robust_chroma_floor: float = 6.0
+    robust_census_floor: int = 1
+    shadow_min_value_drop: float = 0.2
+    shadow_hue_tolerance: int = 8
+    shadow_saturation_tolerance: int = 24
 
     def to_dict(self) -> dict[str, int | float]:
         return asdict(self)

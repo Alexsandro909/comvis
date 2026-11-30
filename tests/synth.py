@@ -41,3 +41,11 @@ def shadow(
     after = image.copy()
     after[affected] = np.rint(after[affected] * (1 - strength)).astype(np.uint8)
     return after
+
+
+def adjust_brightness(image: np.ndarray, *, offset: int) -> np.ndarray:
+    return np.clip(image.astype(np.int16) + offset, 0, 255).astype(np.uint8)
+
+
+def adjust_gamma(image: np.ndarray, *, gamma: float) -> np.ndarray:
+    return np.rint(255 * (image / 255) ** gamma).astype(np.uint8)
