@@ -112,3 +112,19 @@ def test_robust_excludes_the_overlap_seam_with_a_residual_shift():
     assert not result.low_confidence
     assert result.valid[:, 41:46].any()
     assert not result.mask[:, :46].any()
+
+
+@pytest.mark.parametrize("detector", list(FeatureDetector))
+@pytest.mark.parametrize(("panel_offset", "brightness_offset"), [(165, 45), (-35, -50)])
+def test_robust_ignores_brightness_clipping(detector, panel_offset, brightness_offset):
+    before = textured_scene()
+    panel = np.s_[90:390, 100:540]
+    before[panel] = adjust_brightness(before[panel], offset=panel_offset)
+    after = adjust_brightness(before, offset=brightness_offset)
+
+    result = analyze(before, after, detector=detector, params=Params(working_long_side=640))
+
+    assert not result.low_confidence
+    assert result.valid[panel].all()
+    assert result.regions == []
+    assert not result.mask.any()

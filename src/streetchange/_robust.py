@@ -10,12 +10,22 @@ def compare_robust(
     valid: np.ndarray,
     params: Params,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Compare an Image Pair whose After has already been filled outside overlap."""
+    """Compare an Image Pair whose After has already been filled outside overlap.
+
+    A recolour across most of the Image Pair can be interpreted as lighting.
+    Changes within the warp-border guard band can be suppressed.
+    """
     before_gray = cv2.cvtColor(before, cv2.COLOR_BGR2GRAY)
-    tone_curve = _estimate_tone_curve(before, after, valid)
+    saturated = ((before <= 5) | (before >= 250) | (after <= 5) | (after >= 250)).any(axis=-1)
+    unsaturated = valid & ~saturated
+    tone_curve = _estimate_tone_curve(before, after, unsaturated)
+    usable = valid
     corrected_after = after
     if tone_curve is not None:
-        corrected_after = np.where(valid[..., None], cv2.LUT(after, tone_curve), before)
+        # Clipping makes the inverse tone ambiguous. Fill those pixels for
+        # spatial filtering and exclude them from voting after a tone fit.
+        usable = unsaturated
+        corrected_after = np.where(usable[..., None], cv2.LUT(after, tone_curve), before)
     after_gray = cv2.cvtColor(corrected_after, cv2.COLOR_BGR2GRAY)
     before_lab = cv2.cvtColor(before, cv2.COLOR_BGR2LAB)
     after_lab = cv2.cvtColor(corrected_after, cv2.COLOR_BGR2LAB)
@@ -25,7 +35,8 @@ def compare_robust(
     search_radius = params.robust_search_radius
     # Opening and closing each apply two kernel passes.
     morphology_reach = 4 * (params.morph_ksize // 2)
-    vote_valid = _interior(feature_valid, search_radius + morphology_reach)
+    vote_valid = _interior(feature_valid, search_radius + morphology_reach) & usable
+    feature_valid &= usable
 
     gradient_distance = _neighbourhood_distance(
         _gradient(before_gray, params), _gradient(after_gray, params), feature_valid, search_radius
@@ -53,18 +64,16 @@ def compare_robust(
     return mask.astype(bool) & eligible, votes.astype(np.float32) / 3
 
 
-def _estimate_tone_curve(before: np.ndarray, after: np.ndarray, valid: np.ndarray) -> np.ndarray | None:
+def _estimate_tone_curve(before: np.ndarray, after: np.ndarray, unsaturated: np.ndarray) -> np.ndarray | None:
     """Fit a single offset or power curve shared across BGR on the overlap."""
-    target = before[valid].astype(np.float32).ravel()
-    source_levels = after[valid].ravel()
-    source = source_levels.astype(np.float32)
-    # Clipped samples cannot identify an inverse tone curve.
-    unclipped = (source > 0) & (source < 255) & (target > 0) & (target < 255)
-    if not unclipped.any():
+    source_levels = after[unsaturated].ravel()
+    if not source_levels.size:
         return None
+    source = source_levels.astype(np.float32)
+    target = before[unsaturated].astype(np.float32).ravel()
     levels = np.arange(256, dtype=np.float32)
-    offset = np.median(target[unclipped] - source[unclipped])
-    gamma = np.median(np.log(target[unclipped] / 255) / np.log(source[unclipped] / 255))
+    offset = np.median(target - source)
+    gamma = np.median(np.log(target / 255) / np.log(source / 255))
     original_error = np.abs(target - source)
     best_gain = 1.0  # Ignore improvements within one uint8 level.
     best_curve = None
