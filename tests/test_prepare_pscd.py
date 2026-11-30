@@ -85,3 +85,58 @@ def test_adapts_ground_truth_and_preserves_vehicle_pixels_for_scoring(tmp_path):
     # In the middle row x=400 and x=625 see the vehicle and person.
     assert gt[384, [260, 400, 512, 625, 765]].tolist() == [255, 0, 0, 0, 255]
     assert valid[384, [260, 400, 512, 625, 765]].tolist() == [255, 255, 0, 255, 255]
+
+def test_location_split_and_vehicle_instance_crops(tmp_path):
+    raw = tmp_path / "raw" / "PSCD"
+    image = np.full((90, 180, 3), 123, np.uint8)
+    labels = np.zeros(image.shape[:2], np.uint8)
+    labels[42:48, 87:93] = 1
+    labels[42:48, 96:101] = 2
+    instances = np.zeros(labels.shape, np.uint16)
+    instances[labels == 1] = 300
+    instances[labels == 2] = 500
+    labels[42:48, 75:80] = 3
+    instances[labels == 3] = 800
+    classes = [{"name": name} for name in (
+        "ignore", "moving-object--vehicle", "human", "structure"
+    )]
+    raw.mkdir(parents=True)
+    (raw / "labels_vista2PSCD_66to11.json").write_text(json.dumps({"labels_vista2PSCD": classes}))
+    for index in (0, 1, 10, 20, 30, 40):
+        for folder in ("t0", "t1"):
+            write(raw, folder, image, index)
+            write(raw, f"label_{folder}", labels, index)
+            write(raw, f"label_instance_{folder}", instances, index)
+        write(raw, "mask", (labels != 0).astype(np.uint8) * 255, index)
+
+    prepared = prepare(tmp_path)
+    split = json.loads((prepared / "split.json").read_text())
+    locations = {}
+    panoramas = {}
+    for pair_id, partition in split.items():
+        assert partition in {"train", "dev", "test"}
+        directory = prepared / "pairs" / pair_id
+        meta = json.loads((directory / "meta.json").read_text())
+        locations.setdefault(meta["location"], set()).add(partition)
+        panoramas.setdefault(meta["panorama_id"], []).append(meta["location"])
+    assert len(locations) == 5
+    assert all(len(partitions) == 1 for partitions in locations.values())
+    assert all(len(loc) == 8 and len(set(loc)) == 1 for loc in panoramas.values())
+    assert panoramas["00000000"] == panoramas["00000001"]
+    assert sorted(part for part, in locations.values()) == ["dev", "test", "train", "train", "train"]
+
+    instance_map = cv2.imread(str(prepared / "pairs" / "00000000_000" / "instances.png"), -1)
+    assert instance_map.dtype == np.uint16
+    assert instance_map[384, 300] > 0
+    assert instance_map[384, 512] == 0
+
+    crops = list((prepared / "vehicles" / "train").glob("*.png"))
+    assert len(crops) == 8
+    for crop in crops:
+        pair_id, time, instance_id = crop.stem.rsplit("_", 2)
+        assert split[pair_id] == "train"
+        assert time in {"before", "after"}
+        assert instance_id == "300"
+        pixels = cv2.imread(str(crop))
+        assert 100 < pixels.shape[0] < 115
+        assert 100 < pixels.shape[1] < 115

@@ -4,6 +4,8 @@ import argparse
 import json
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import perf_counter
 
 import cv2
 import numpy as np
@@ -109,6 +111,39 @@ def assignments(names):
     }
 
 
+def write_vehicle_crops(directory, pair_id, time, image, instances, vehicles, valid):
+    vehicle_pixels = vehicles & (instances != 0)
+    count = 0
+    for instance_id in np.unique(instances[vehicle_pixels]):
+        ys, xs = np.where(vehicle_pixels & (instances == instance_id))
+        left, right = xs.min(), xs.max() + 1
+        top, bottom = ys.min(), ys.max() + 1
+        # Skip instances cut off at the edge of a View, and private pixels.
+        if left == 0 or top == 0 or right == WIDTH or bottom == HEIGHT:
+            continue
+        if not valid[top:bottom, left:right].all():
+            continue
+        write(directory / f"{pair_id}_{time}_{instance_id}.png", image[top:bottom, left:right])
+        count += 1
+    return count
+
+
+def change_instances(before, after, gt):
+    # The source IDs are local to each time. Keep Before where the
+    # annotations overlap, as the prepared map is in Before coordinates.
+    before = np.where(gt != 0, before, 0)
+    after_only = (gt != 0) & (before == 0) & (after != 0)
+    labels = np.zeros(before.shape, np.uint16)
+    before_pixels = before != 0
+    before_ids, before_inverse = np.unique(before[before_pixels], return_inverse=True)
+    after_ids, after_inverse = np.unique(after[after_only], return_inverse=True)
+    if len(before_ids) + len(after_ids) > np.iinfo(np.uint16).max:
+        raise ValueError("Too many Change instances in a PSCD View")
+    labels[before_pixels] = before_inverse + 1
+    labels[after_only] = after_inverse + len(before_ids) + 1
+    return labels
+
+
 def prepare(raw, output):
     names = sorted(p.name for p in (raw / "t0").glob("*.png"))
     if not names or names != sorted(p.name for p in (raw / "t1").glob("*.png")):
@@ -116,6 +151,10 @@ def prepare(raw, output):
     blocks = assignments([Path(name) for name in names])
     classes = semantic_classes(raw)
     transient_ids = [classes[label] for label in TRANSIENT_LABELS if label in classes]
+    crop_dir = output / "vehicles" / "train"
+    crop_dir.mkdir(parents=True)
+    crop_count = 0
+    sensor_path = raw / "sensor_mask.png"
     split = {}
     maps = {}
     for name in names:
@@ -125,10 +164,17 @@ def prepare(raw, output):
             raise ValueError(f"Mismatched panorama and mask dimensions for {name}")
         gt = gt != 0
         valid = np.ones(gt.shape, dtype=bool)
+        sensor = read_layer(sensor_path, gt.shape, optional=True)
+        if sensor is not None:
+            valid &= sensor == 0
+        instances = []
+        vehicles = []
         for time in ("t0", "t1"):
             if classes:
                 labels = read_layer(raw / f"label_{time}" / name, gt.shape)
                 gt &= ~np.isin(labels, transient_ids)
+                vehicles.append((labels == classes.get(VEHICLE, -1)).astype(np.uint8))
+            instances.append(read_layer(raw / f"label_instance_{time}" / name, gt.shape, optional=True))
             privacy = read_layer(raw / f"privacy_mask_{time}" / name, gt.shape, optional=True)
             if privacy is not None:
                 valid &= privacy == 0
@@ -139,16 +185,31 @@ def prepare(raw, output):
         if gt.shape not in maps:
             maps[gt.shape] = list(view_maps(gt.shape))
         for heading, map_x, map_y, covered in maps[gt.shape]:
+            def project(image, interpolation=cv2.INTER_NEAREST):
+                view = cv2.remap(image, map_x, map_y, interpolation, borderMode=cv2.BORDER_WRAP)
+                view[~covered] = 0
+                return view
+
             pair_id = f"{index}_{heading:03}"
             directory = output / "pairs" / pair_id
             directory.mkdir(parents=True, exist_ok=True)
-            for filename, image in (
-                ("before.png", before), ("after.png", after), ("gt.png", gt), ("valid.png", valid)
-            ):
-                interpolation = cv2.INTER_LINEAR if image.ndim == 3 else cv2.INTER_NEAREST
-                view = cv2.remap(image, map_x, map_y, interpolation, borderMode=cv2.BORDER_WRAP)
-                view[~covered] = 0
-                write(directory / filename, view)
+            before_view = project(before, cv2.INTER_LINEAR)
+            after_view = project(after, cv2.INTER_LINEAR)
+            gt_view, valid_view = project(gt), project(valid)
+            write(directory / "before.png", before_view)
+            write(directory / "after.png", after_view)
+            write(directory / "gt.png", gt_view)
+            write(directory / "valid.png", valid_view)
+            if all(layer is not None for layer in instances):
+                before_ids, after_ids = (project(layer) for layer in instances)
+                write(directory / "instances.png", change_instances(before_ids, after_ids, gt_view))
+                if blocks[block] == "train" and vehicles:
+                    for time, image, ids, vehicle_mask in zip(
+                        ("before", "after"), (before_view, after_view), (before_ids, after_ids), vehicles
+                    ):
+                        crop_count += write_vehicle_crops(
+                            crop_dir, pair_id, time, image, ids, project(vehicle_mask) != 0, valid_view
+                        )
             meta = {
                 "dataset": "pscd",
                 "pair_id": pair_id,
@@ -159,6 +220,10 @@ def prepare(raw, output):
             (directory / "meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
             split[pair_id] = blocks[block]
     (output / "split.json").write_text(json.dumps(split, indent=2) + "\n", encoding="utf-8")
+    for partition in ("train", "dev", "test"):
+        views = sum(value == partition for value in split.values())
+        print(f"{partition}: {views // len(HEADINGS)} panorama pairs, {views} Views")
+    print(f"Total: {len(split)} Views, {crop_count} vehicle instance crops")
 
 
 def main():
@@ -167,7 +232,16 @@ def main():
     args = parser.parse_args()
     data = data_dir()
     raw = args.raw_root or find_raw_root(data / "raw" / "PSCD")
-    prepare(raw, data / "prepared" / "pscd")
+    output = data / "prepared" / "pscd"
+    if output.exists():
+        parser.error(f"{output} already exists. Move it aside before preparing PSCD again.")
+    start = perf_counter()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".pscd-", dir=output.parent) as staging:
+        prepared = Path(staging) / "pscd"
+        prepare(raw, prepared)
+        prepared.rename(output)
+    print(f"Runtime: {perf_counter() - start:.1f} s")
 
 
 if __name__ == "__main__":
