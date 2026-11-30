@@ -65,6 +65,26 @@ def main() -> None:
         runtimes = [table.value["Mean runtime (s)"].iat[0] for table in app.dataframe]
         if sorted(runtimes) != [0.125, 0.25]:
             raise RuntimeError("Evaluate did not show the saved mean runtimes.")
+
+        partial = directory.with_name("eval-partial")
+        partial.mkdir()
+        (partial / "summary.csv").write_bytes((directory / "summary.csv").read_bytes())
+        (partial / "run.json").write_text(
+            '{"limit": 1, "dataset_filter": "vlcmucd"}', encoding="utf-8"
+        )
+        app.run()
+        _check_page(app, "Evaluate")
+        if app.warning:
+            raise RuntimeError("Evaluate warned about a partial run while showing the full run.")
+        if not app.selectbox:
+            raise RuntimeError("Evaluate did not let the user select the saved partial run.")
+        app.selectbox[0].select("Partial evaluation").run()
+        _check_page(app, "Evaluate")
+        if not any(
+            item.value == "Partial run: 1 Image Pair per dataset, VL-CMU-CD only"
+            for item in app.warning
+        ):
+            raise RuntimeError("Evaluate did not show the saved partial run scope.")
     print("Inspect and Evaluate passed headless smoke checks.")
 
 
