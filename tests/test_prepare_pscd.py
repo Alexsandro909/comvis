@@ -105,6 +105,10 @@ def test_location_split_and_vehicle_instance_crops(tmp_path):
     instances[labels == 2] = 500
     labels[42:48, 75:80] = 3
     instances[labels == 3] = 800
+    labels[45, 84] = 1
+    instances[45, 84] = 301
+    labels[41:43, 104:115] = 1
+    instances[41:43, 104:115] = 302
     classes = [{"name": name} for name in (
         "ignore", "moving-object--vehicle", "human", "structure"
     )]

@@ -111,13 +111,16 @@ def assignments(names):
     }
 
 
-def write_vehicle_crops(directory, pair_id, time, image, instances, vehicles, valid):
+def write_vehicle_crops(directory, pair_id, time, image, instances, vehicles, valid, min_size):
     vehicle_pixels = vehicles & (instances != 0)
     count = 0
     for instance_id in np.unique(instances[vehicle_pixels]):
         ys, xs = np.where(vehicle_pixels & (instances == instance_id))
         left, right = xs.min(), xs.max() + 1
         top, bottom = ys.min(), ys.max() + 1
+        width, height = right - left, bottom - top
+        if min(width, height) < min_size or not 0.5 <= width / height <= 4.0:
+            continue
         # Skip instances cut off at the edge of a View, and private pixels.
         if left == 0 or top == 0 or right == WIDTH or bottom == HEIGHT:
             continue
@@ -144,7 +147,7 @@ def change_instances(before, after, gt):
     return labels
 
 
-def prepare(raw, output):
+def prepare(raw, output, *, min_vehicle_size):
     names = sorted(p.name for p in (raw / "t0").glob("*.png"))
     if not names or names != sorted(p.name for p in (raw / "t1").glob("*.png")):
         raise ValueError("PSCD t0 and t1 must contain matching PNG filenames")
@@ -208,7 +211,8 @@ def prepare(raw, output):
                         ("before", "after"), (before_view, after_view), (before_ids, after_ids), vehicles
                     ):
                         crop_count += write_vehicle_crops(
-                            crop_dir, pair_id, time, image, ids, project(vehicle_mask) != 0, valid_view
+                            crop_dir, pair_id, time, image, ids,
+                            project(vehicle_mask) != 0, valid_view, min_vehicle_size,
                         )
             meta = {
                 "dataset": "pscd",
@@ -229,7 +233,10 @@ def prepare(raw, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--raw-root", type=Path, default=os.environ.get("PSCD_RAW_ROOT"))
+    parser.add_argument("--min-vehicle-size", type=int, default=32, help="Minimum crop short side in pixels")
     args = parser.parse_args()
+    if args.min_vehicle_size < 1:
+        parser.error("--min-vehicle-size must be positive")
     data = data_dir()
     raw = args.raw_root or find_raw_root(data / "raw" / "PSCD")
     output = data / "prepared" / "pscd"
@@ -239,7 +246,7 @@ def main():
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".pscd-", dir=output.parent) as staging:
         prepared = Path(staging) / "pscd"
-        prepare(raw, prepared)
+        prepare(raw, prepared, min_vehicle_size=args.min_vehicle_size)
         prepared.rename(output)
     print(f"Runtime: {perf_counter() - start:.1f} s")
 
