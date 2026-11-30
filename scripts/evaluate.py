@@ -2,6 +2,7 @@
 
 import argparse
 from collections import defaultdict
+from contextlib import ExitStack
 import csv
 from datetime import datetime, timezone
 import json
@@ -17,7 +18,7 @@ import streetchange
 from streetchange import FeatureDetector, Variant, analyze, load_params, score
 from streetchange.datasets import available_datasets, list_pairs, load_pair
 from streetchange.paths import results_dir
-from streetchange.geometric_experiment import COLUMNS as GEOMETRIC_COLUMNS, evaluate_view, sample_pairs
+from streetchange.geometric_experiment import COLUMNS as GEOMETRIC_COLUMNS, MAGNITUDES, evaluate_view, sample_pairs
 
 
 METRICS = ("precision", "recall", "f1", "iou", "hit_rate")
@@ -97,7 +98,7 @@ def main():
                         help="Maximum dev Image Pairs per dataset (default: 20)")
     parser.add_argument(
         "--out", type=Path,
-        help="Output directory (default: results/eval for full runs, results/eval-partial for partial runs)",
+        help="Results root containing the eval and synthetic folders (default: results)",
     )
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
@@ -105,12 +106,9 @@ def main():
     if args.geometric_sample_size < 1:
         parser.error("--geometric-sample-size must be a positive integer")
     partial = args.limit is not None or args.dataset is not None
-    if partial and args.out is not None and args.out.resolve() == results_dir().resolve():
-        parser.error("Partial run output cannot be the full results root")
-    synthetic = (args.out / "synthetic" if args.out is not None else
-                 results_dir() / ("synthetic-partial" if partial else "synthetic"))
-    for name in ("geometric.csv", "geometric.json"):
-        (synthetic / name).unlink(missing_ok=True)
+    root = args.out if args.out is not None else results_dir()
+    directory = root / ("eval-partial" if partial else "eval")
+    synthetic = root / ("synthetic-partial" if partial else "synthetic")
 
     selected = [args.dataset] if args.dataset else datasets
     pairs = {dataset: list_pairs(dataset, split="test")[:args.limit] for dataset in selected}
@@ -170,43 +168,52 @@ def main():
             for variant, detectors in combinations.items() if detectors
         },
     }
-    directory = args.out if args.out is not None else results_dir() / (
-        "eval-partial" if partial else "eval"
-    )
-    directory.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=directory) as staging:
-        staging = Path(staging)
-        (staging / "run.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        _write_csv(staging / "per_pair.csv", PER_PAIR_COLUMNS, rows)
-        _write_csv(staging / "summary.csv", SUMMARY_COLUMNS, map(_summary_row, groups.values()))
-        for name in ("run.json", "per_pair.csv", "summary.csv"):
-            (staging / name).replace(directory / name)
-    print(f"Saved {len(rows)} results to {directory} in {perf_counter() - start:.2f} s", flush=True)
-
+    geometric_rows = []
+    sample = []
     if not args.skip_geometric:
         candidates = {dataset: list_pairs(dataset, split="dev") for dataset in selected}
         sample = sample_pairs(candidates, sample_size=min(args.geometric_sample_size, args.limit)
                               if args.limit else args.geometric_sample_size)
-        if sample:
-            geometric_rows = []
-            for dataset, pair_id in sample:
-                print(f"Geometric experiment: {dataset}/{pair_id}", flush=True)
-                pair = load_pair(dataset, pair_id)
-                geometric_rows.extend(evaluate_view(pair.before, f"{dataset}/{pair_id}"))
-            synthetic.mkdir(parents=True, exist_ok=True)
-            with TemporaryDirectory(dir=synthetic) as staging:
-                output = Path(staging) / "geometric.csv"
-                _write_csv(output, GEOMETRIC_COLUMNS, geometric_rows)
-                output.replace(synthetic / "geometric.csv")
-                counts = {dataset: sum(d == dataset for d, _ in sample) for dataset in selected}
-                provenance = {"created": created, "datasets": {d: n for d, n in counts.items() if n},
-                              "sample_size_per_dataset": args.geometric_sample_size, "seed": 0}
-                metadata = Path(staging) / "geometric.json"
-                metadata.write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
-                metadata.replace(synthetic / "geometric.json")
-            print(f"Saved geometric results to {synthetic}", flush=True)
-        else:
+        for dataset, pair_id in sample:
+            print(f"Geometric experiment: {dataset}/{pair_id}", flush=True)
+            pair = load_pair(dataset, pair_id)
+            geometric_rows.extend(evaluate_view(pair.before, f"{dataset}/{pair_id}"))
+        if not sample:
             print("No dev Image Pairs available for the geometric experiment", flush=True)
+
+    directory.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as stack:
+        staging = Path(stack.enter_context(TemporaryDirectory(dir=directory)))
+        (staging / "run.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        _write_csv(staging / "per_pair.csv", PER_PAIR_COLUMNS, rows)
+        _write_csv(staging / "summary.csv", SUMMARY_COLUMNS, map(_summary_row, groups.values()))
+        if geometric_rows:
+            synthetic.mkdir(parents=True, exist_ok=True)
+            geometric_staging = Path(stack.enter_context(TemporaryDirectory(dir=synthetic)))
+            _write_csv(geometric_staging / "geometric.csv", GEOMETRIC_COLUMNS, geometric_rows)
+            counts = {dataset: sum(d == dataset for d, _ in sample) for dataset in selected}
+            provenance = {
+                "created": created,
+                "datasets": {d: n for d, n in counts.items() if n},
+                "split": "dev",
+                "n_pairs": len(sample),
+                "magnitudes": MAGNITUDES,
+                "sample_size_per_dataset": args.geometric_sample_size,
+                "seed": 0,
+            }
+            (geometric_staging / "geometric.json").write_text(
+                json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
+        for name in ("per_pair.csv", "summary.csv", "run.json"):
+            (staging / name).replace(directory / name)
+        if geometric_rows:
+            for name in ("geometric.csv", "geometric.json"):
+                (geometric_staging / name).replace(synthetic / name)
+        else:
+            for name in ("geometric.json", "geometric.csv"):
+                (synthetic / name).unlink(missing_ok=True)
+    print(f"Saved {len(rows)} results to {directory} in {perf_counter() - start:.2f} s", flush=True)
+    if geometric_rows:
+        print(f"Saved geometric results to {synthetic}", flush=True)
 
 
 if __name__ == "__main__":
