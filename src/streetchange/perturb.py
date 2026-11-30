@@ -1,4 +1,4 @@
-"""Synthetic Nuisances applied to an After photograph."""
+"""Synthetic perturbations of Views."""
 
 import cv2
 import numpy as np
@@ -39,3 +39,26 @@ def photometric(image: np.ndarray, kind: str, strength: float, seed: int = 0) ->
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     hsv[:, :, 2] = (hsv[:, :, 2].astype(np.float32) * (1 - 0.6 * strength * mask)).astype(np.uint8)
     return cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+
+
+def geometric(image, kind, magnitude, seed=0):
+    """Perturb a View; return its After and After-to-Before homography.
+
+    Translation is horizontal; rotation and scale are about the image centre.
+    Scale magnitude is a positive factor, with 1 representing identity.
+    """
+    height, width = image.shape[:2]
+    if kind == "translation":
+        forward = np.array([[1., 0., magnitude], [0., 1., 0.], [0., 0., 1.]])
+    elif kind in ("rotation", "scale"):
+        if kind == "scale" and magnitude <= 0:
+            raise ValueError("Scale factor must be positive")
+        affine = cv2.getRotationMatrix2D(((width - 1) / 2, (height - 1) / 2),
+                                         magnitude if kind == "rotation" else 0,
+                                         magnitude if kind == "scale" else 1)
+        forward = np.vstack((affine, [0., 0., 1.]))
+    else:
+        raise ValueError(f"Unsupported geometric perturbation: {kind}")
+    h_true = np.linalg.inv(forward)
+    after = cv2.warpPerspective(image, forward, (width, height))
+    return after, h_true

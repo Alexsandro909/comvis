@@ -7,6 +7,7 @@ import sys
 
 import cv2
 import numpy as np
+import pytest
 from streamlit.testing.v1 import AppTest
 
 from streetchange import Params
@@ -52,7 +53,7 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
 
     def run(*args, check=True):
         return subprocess.run(
-            [sys.executable, str(SCRIPT), *args],
+            [sys.executable, str(SCRIPT), "--skip-geometric", *args],
             cwd=tmp_path,
             env={**os.environ, "STREETCHANGE_DATA": str(data), "STREETCHANGE_RESULTS": str(results)},
             capture_output=True,
@@ -113,7 +114,7 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
     assert {float(r["f1"]) for r in curves if r["variant"] == "baseline" and float(r["strength"]) == 0} == {1}
     provenance = json.loads((results / "synthetic" / "photometric.json").read_text(encoding="utf-8"))
     assert provenance["created"] == manifest["created"]
-    assert provenance["datasets"] == ["synthetic"]
+    assert provenance["datasets"] == {"synthetic": 2}
     assert provenance["split"] == "test"
     assert provenance["n_pairs"] == 2
     assert provenance["strengths"] == strengths
@@ -143,8 +144,12 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
         assert {path.name: path.read_bytes() for path in (results / "eval").iterdir()} == snapshot
 
     run("--limit", "1", "--out", "custom-results", "--photometric-orb")
-    assert (tmp_path / "custom-results" / "summary.csv").is_file()
-    assert (tmp_path / "custom-results" / "synthetic-partial" / "photometric.csv").is_file()
+    assert (tmp_path / "custom-results" / "eval-partial" / "summary.csv").is_file()
+    custom = read_csv("photometric.csv", photometric_columns, tmp_path / "custom-results" / "synthetic-partial")
+    assert len(custom) == 1 * 3 * 5 * 5
+    assert {(r["variant"], r["detector"]) for r in custom if r["detector"] == "orb"} == {
+        ("plain", "orb"), ("robust", "orb"),
+    }
     assert read_csv("photometric.csv", photometric_columns, "synthetic") == curves
 
     run("--skip-photometric")
@@ -152,3 +157,98 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
     assert not app.exception
     assert not app.get("vega_lite_chart")
     assert any("No saved photometric experiment" in item.value for item in app.info)
+
+
+def test_partial_run_saves_geometric_results_from_dev(tmp_path):
+    data = tmp_path / "data" / "prepared" / "synthetic"
+    for pair_id in ("dev", "test"):
+        directory = data / "pairs" / pair_id
+        directory.mkdir(parents=True)
+        image = np.zeros((32, 32, 3), dtype=np.uint8)
+        for name in ("before", "after", "gt", "valid"):
+            assert cv2.imwrite(str(directory / f"{name}.png"), image)
+        (directory / "meta.json").write_text("{}", encoding="utf-8")
+    (data / "split.json").write_text('{"dev":"dev", "test":"test"}', encoding="utf-8")
+    results = tmp_path / "results"
+    subprocess.run([sys.executable, str(SCRIPT), "--limit", "1", "--skip-photometric"], cwd=tmp_path,
+                   env={**os.environ, "STREETCHANGE_DATA": str(tmp_path / "data"),
+                        "STREETCHANGE_RESULTS": str(results)}, check=True, capture_output=True)
+    with (results / "synthetic-partial" / "geometric.csv").open(newline="") as file:
+        reader = csv.DictReader(file)
+        assert reader.fieldnames == "detector kind magnitude pair_id corner_error_px success runtime_s".split()
+        rows = list(reader)
+    assert {row["pair_id"] for row in rows} == {"synthetic/dev"}
+    assert {row["detector"] for row in rows} == {"sift", "orb"}
+    assert {row["kind"] for row in rows} == {"translation", "rotation", "scale"}
+    assert not (results / "synthetic" / "geometric.csv").exists()
+    provenance = json.loads((results / "synthetic-partial" / "geometric.json").read_text())
+    assert provenance["datasets"] == {"synthetic": 1}
+    assert provenance["split"] == "dev"
+    assert provenance["n_pairs"] == 1
+    assert all(len(values) >= 4 for values in provenance["magnitudes"].values())
+    manifest = json.loads((results / "eval-partial" / "run.json").read_text())
+    assert provenance["created"] == manifest["created"]
+
+    subprocess.run([sys.executable, str(SCRIPT), "--limit", "1", "--skip-geometric", "--skip-photometric"], cwd=tmp_path,
+                   env={**os.environ, "STREETCHANGE_DATA": str(tmp_path / "data"),
+                        "STREETCHANGE_RESULTS": str(results)}, check=True, capture_output=True)
+    assert not (results / "synthetic-partial" / "geometric.csv").exists()
+    assert not (results / "synthetic-partial" / "geometric.json").exists()
+
+
+def test_rejected_rerun_preserves_geometric_results(tmp_path):
+    results = tmp_path / "results"
+    synthetic = results / "synthetic"
+    synthetic.mkdir(parents=True)
+    previous = {"geometric.csv": b"previous results", "geometric.json": b"{}"}
+    for name, content in previous.items():
+        (synthetic / name).write_bytes(content)
+    result = subprocess.run([sys.executable, str(SCRIPT), "--skip-geometric"],
+                            cwd=tmp_path, env={**os.environ, "STREETCHANGE_RESULTS": str(results),
+                                               "STREETCHANGE_DATA": str(tmp_path / "empty")},
+                            capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "No test Image Pairs" in result.stderr
+    assert {path.name: path.read_bytes() for path in synthetic.iterdir()} == previous
+
+
+@pytest.mark.parametrize("output", ["custom", "results"])
+def test_cli_default_samples_twenty_per_dataset_and_keeps_full_output(tmp_path, output):
+    data = tmp_path / "data"
+    out = tmp_path / output
+    params = tmp_path / "params"
+    params.mkdir()
+    (params / "tuned.json").write_text(json.dumps({
+        variant: {"working_long_side": 64} for variant in ("baseline", "plain", "robust")
+    }))
+    for dataset in ("first", "second"):
+        prepared = data / "prepared" / dataset
+        splits = {"test": "test", **{f"dev-{i}": "dev" for i in range(21)}}
+        for pair_id in splits:
+            directory = prepared / "pairs" / pair_id
+            directory.mkdir(parents=True)
+            image = np.zeros((64, 64, 3), dtype=np.uint8)
+            for name in ("before", "after", "gt", "valid"):
+                assert cv2.imwrite(str(directory / f"{name}.png"), image)
+            (directory / "meta.json").write_text("{}", encoding="utf-8")
+        (prepared / "split.json").write_text(json.dumps(splits), encoding="utf-8")
+
+    def run(*args):
+        subprocess.run([sys.executable, str(SCRIPT), "--out", str(out), "--skip-photometric", *args], cwd=tmp_path,
+                       env={**os.environ, "STREETCHANGE_DATA": str(data),
+                            "STREETCHANGE_RESULTS": str(tmp_path / "results")},
+                       check=True, capture_output=True)
+
+    run()
+    csv_path = out / "synthetic" / "geometric.csv"
+    with csv_path.open(newline="", encoding="utf-8") as file:
+        pair_ids = {row["pair_id"] for row in csv.DictReader(file)}
+    assert {dataset: sum(p.startswith(dataset + "/") for p in pair_ids)
+            for dataset in ("first", "second")} == {"first": 20, "second": 20}
+    manifest = out / "eval" / "run.json"
+    full_csv = csv_path.read_bytes()
+    run("--limit", "1")
+    assert csv_path.read_bytes() == full_csv
+    assert (out / "synthetic-partial" / "geometric.csv").is_file()
+    assert json.loads(manifest.read_text())["limit"] is None
+    assert json.loads((out / "eval-partial" / "run.json").read_text())["limit"] == 1
