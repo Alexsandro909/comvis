@@ -88,6 +88,8 @@ def _pair_scores(pair_id, *, dataset, defaults, grids):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    datasets = available_datasets()
+    parser.add_argument("--dataset", choices=datasets, help="Tune on one prepared dataset (default: all)")
     parser.add_argument("--limit", type=int, default=150, help="Maximum dev Image Pairs per dataset (default: 150)")
     parser.add_argument("--seed", type=int, default=0, help="Seed for dev subsampling (default: 0)")
     parser.add_argument("--jobs", type=int, default=4, help="Image Pairs processed concurrently (default: 4)")
@@ -99,7 +101,7 @@ def main():
         parser.error("--jobs must be positive")
 
     samples = {}
-    for dataset in available_datasets():
+    for dataset in [args.dataset] if args.dataset else datasets:
         ids = list_pairs(dataset, split="dev")
         if ids:
             samples[dataset] = sorted(Random(args.seed).sample(ids, min(len(ids), args.limit)))
