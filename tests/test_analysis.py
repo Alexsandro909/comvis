@@ -1,6 +1,6 @@
 import numpy as np
 
-from streetchange import Variant, analyze
+from streetchange import Direction, Variant, analyze
 from tests.synth import paste_square, textured_scene
 
 
@@ -19,7 +19,7 @@ def test_baseline_reports_the_pasted_square():
     assert abs(y + height - 253) <= 2
     assert region.area >= 6_300
     assert 0.0 < region.score <= 1.0
-    assert region.direction is None
+    assert region.direction == Direction.APPEARED
     assert analysis.mask.dtype == np.bool_
     assert np.array_equal(analysis.mask[y:y + height, x:x + width], region.mask)
     assert analysis.mask.sum() == region.area
@@ -41,3 +41,4 @@ def test_baseline_reports_no_change_for_an_identical_image_pair():
     assert analysis.scale == 0.625
     assert analysis.regions == []
     assert not analysis.mask.any()
+
