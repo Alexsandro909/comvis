@@ -28,6 +28,9 @@ def test_train_vehicle_detector_round_trip(tmp_path):
         cv2.circle(pattern, (x, 49), 10, (20, 20, 20), -1)
     for index in range(3):
         cv2.imwrite(str(crops / f"00000_000_before_{index + 1}.png"), pattern + index)
+    # A stale crop export must not bypass the current split assignment.
+    for index in (1, 2):
+        (crops / f"{index:05}_000_before_1.png").write_bytes(b"not a training crop")
     classes = [{"name": "ignore"}, {"name": "moving-object--vehicle"}]
     raw.mkdir(parents=True)
     (raw / "labels_vista2PSCD_66to11.json").write_text(json.dumps({"labels_vista2PSCD": classes}))
@@ -67,3 +70,25 @@ def test_train_vehicle_detector_round_trip(tmp_path):
     assert report["split"] == "dev"
     assert report["n_positive"] == 1
     assert report["recall"] == 1.0
+    assert report["n_train_positive"] == 6
+    assert report["n_train_random_negative"] == 8
+
+
+def test_evaluate_shows_saved_vehicle_precision_and_recall(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setenv("STREETCHANGE_RESULTS", str(tmp_path))
+    report = tmp_path / "detector" / "vehicle.json"
+    report.parent.mkdir()
+    report.write_text(json.dumps({
+        "split": "dev", "precision": 0.625, "recall": 0.375,
+        "n_positive": 80, "n_negative": 120,
+    }), encoding="utf-8")
+
+    page_path = Path(__file__).resolve().parents[1] / "app/pages/evaluate.py"
+    page = AppTest.from_file(str(page_path), default_timeout=30).run()
+
+    assert not page.exception
+    assert {metric.label: metric.value for metric in page.metric} == {
+        "Precision": "62.5%", "Recall": "37.5%",
+    }
