@@ -6,6 +6,7 @@ import sys
 
 import cv2
 import numpy as np
+import pytest
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "prepare_pscd.py"
@@ -26,11 +27,13 @@ def prepare(data):
     return data / "prepared" / "pscd"
 
 
-def test_prepares_eight_rectilinear_views_with_aligned_masks(tmp_path):
+@pytest.mark.parametrize("cropped", (False, True), ids=("full-sphere", "released-crop"))
+def test_prepares_eight_rectilinear_views_with_aligned_masks(tmp_path, cropped):
     raw = tmp_path / "raw" / "PSCD" / "incomplete" / "complete"
-    height, width = 180, 360
-    latitude = (90 - np.arange(height) - 0.5)[:, None]
-    longitude = (np.arange(width) - 179.5)[None, :]
+    height, width = (2048, 4096) if cropped else (180, 360)
+    rows = np.arange(384, 1536) if cropped else np.arange(height)
+    latitude = (90 - (rows + 0.5) * 180 / height)[:, None]
+    longitude = ((np.arange(width) + 0.5) * 360 / width - 180)[None, :]
     # A ray crossing the horizontal plane y/z = tan(15°) appears on a
     # straight horizontal line in a pinhole View pointing at longitude zero.
     above_plane = np.tan(np.deg2rad(latitude)) > np.cos(np.deg2rad(longitude)) * np.tan(np.deg2rad(15))
