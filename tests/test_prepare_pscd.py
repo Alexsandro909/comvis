@@ -229,3 +229,24 @@ def test_estimates_sensor_footprint_from_all_panoramas(tmp_path):
     assert valid[650, 512] == 0
     assert valid[240, 512] == 255
     assert gt[650, 512] == 255
+
+
+def test_explicit_sky_and_void_in_either_time_are_excluded_from_valid_only(tmp_path):
+    raw = tmp_path / "raw" / "PSCD"
+    shape = (90, 180)
+    before = np.zeros(shape, np.uint8)
+    after = before.copy()
+    before[42:48, 78:86] = 1
+    after[42:48, 94:102] = 2
+    for time, labels in (("t0", before), ("t1", after)):
+        write(raw, time, np.zeros(shape, np.uint8))
+        write(raw, f"label_{time}", labels)
+    write(raw, "mask", np.full(shape, 255, np.uint8))
+    write_classes(raw, "structure", "nature--sky", "void--unlabeled")
+    write_empty_sensor(raw, shape)
+
+    view = prepare(tmp_path) / "pairs" / "00000000_000"
+    valid = cv2.imread(str(view / "valid.png"), cv2.IMREAD_GRAYSCALE)
+    gt = cv2.imread(str(view / "gt.png"), cv2.IMREAD_GRAYSCALE)
+    assert valid[384, [260, 400, 512, 625, 765]].tolist() == [255, 0, 255, 0, 255]
+    assert gt[384, [260, 400, 512, 625, 765]].tolist() == [255] * 5

@@ -200,6 +200,14 @@ def prepare(raw, output, *, min_vehicle_size, split_buffer):
     }
     classes = semantic_classes(raw, names)
     transient_ids = [classes[label] for label in TRANSIENT_LABELS if label in classes]
+    # The released Change labels merge sky and void into Ignore, which also
+    # covers unchanged streets. Only dedicated exclusion classes identify them.
+    excluded_ids = [
+        index for label, index in classes.items()
+        if label.startswith("void--") or label in {
+            "nature--sky", "sky", "void", "unlabeled", "unlabelled", "unannotated"
+        }
+    ]
     crop_dir = output / "vehicles" / "train"
     crop_dir.mkdir(parents=True)
     crop_count = 0
@@ -221,6 +229,8 @@ def prepare(raw, output, *, min_vehicle_size, split_buffer):
         for time in ("t0", "t1"):
             labels = read_layer(raw / f"label_{time}" / name, gt.shape)
             gt &= ~np.isin(labels, transient_ids)
+            if excluded_ids:
+                valid &= ~np.isin(labels, excluded_ids)
             vehicles.append((labels == classes.get(VEHICLE, -1)).astype(np.uint8))
             instances.append(read_layer(raw / f"label_instance_{time}" / name, gt.shape, optional=True))
             privacy = read_layer(raw / f"privacy_mask_{time}" / name, gt.shape, optional=True)
