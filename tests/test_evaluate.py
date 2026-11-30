@@ -50,7 +50,7 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path):
 
     def run(*args):
         return subprocess.run(
-            [sys.executable, str(SCRIPT), *args],
+            [sys.executable, str(SCRIPT), "--skip-geometric", *args],
             cwd=tmp_path,
             env={**os.environ, "STREETCHANGE_DATA": str(data), "STREETCHANGE_RESULTS": str(results)},
             capture_output=True,
@@ -116,3 +116,27 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path):
 
     run("--limit", "1", "--out", "custom-results")
     assert (tmp_path / "custom-results" / "summary.csv").is_file()
+
+
+def test_partial_run_saves_geometric_results_from_dev(tmp_path):
+    data = tmp_path / "data" / "prepared" / "synthetic"
+    for pair_id in ("dev", "test"):
+        directory = data / "pairs" / pair_id
+        directory.mkdir(parents=True)
+        image = np.zeros((32, 32, 3), dtype=np.uint8)
+        for name in ("before", "after", "gt", "valid"):
+            assert cv2.imwrite(str(directory / f"{name}.png"), image)
+        (directory / "meta.json").write_text("{}", encoding="utf-8")
+    (data / "split.json").write_text('{"dev":"dev", "test":"test"}', encoding="utf-8")
+    results = tmp_path / "results"
+    subprocess.run([sys.executable, str(SCRIPT), "--limit", "1"], cwd=tmp_path,
+                   env={**os.environ, "STREETCHANGE_DATA": str(tmp_path / "data"),
+                        "STREETCHANGE_RESULTS": str(results)}, check=True, capture_output=True)
+    with (results / "synthetic-partial" / "geometric.csv").open(newline="") as file:
+        reader = csv.DictReader(file)
+        assert reader.fieldnames == "detector kind magnitude pair_id corner_error_px success runtime_s".split()
+        rows = list(reader)
+    assert {row["pair_id"] for row in rows} == {"synthetic/dev"}
+    assert {row["detector"] for row in rows} == {"sift", "orb"}
+    assert {row["kind"] for row in rows} == {"translation", "rotation", "scale"}
+    assert not (results / "synthetic" / "geometric.csv").exists()

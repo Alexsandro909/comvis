@@ -6,6 +6,7 @@ import csv
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import random
 from statistics import fmean
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -17,6 +18,7 @@ import streetchange
 from streetchange import FeatureDetector, Variant, analyze, load_params, score
 from streetchange.datasets import available_datasets, list_pairs, load_pair
 from streetchange.paths import results_dir
+from streetchange.geometric_experiment import COLUMNS as GEOMETRIC_COLUMNS, evaluate_view
 
 
 METRICS = ("precision", "recall", "f1", "iou", "hit_rate")
@@ -91,6 +93,7 @@ def main():
     datasets = available_datasets()
     parser.add_argument("--dataset", choices=datasets, help="Evaluate one prepared dataset")
     parser.add_argument("--limit", type=int, help="Maximum test Image Pairs per dataset")
+    parser.add_argument("--skip-geometric", action="store_true", help="Skip the geometric experiment")
     parser.add_argument(
         "--out", type=Path,
         help="Output directory (default: results/eval for full runs, results/eval-partial for partial runs)",
@@ -170,6 +173,28 @@ def main():
         for name in ("run.json", "per_pair.csv", "summary.csv"):
             (staging / name).replace(directory / name)
     print(f"Saved {len(rows)} results to {directory} in {perf_counter() - start:.2f} s", flush=True)
+
+    if not args.skip_geometric:
+        candidates = [(dataset, pair_id) for dataset in selected
+                      for pair_id in list_pairs(dataset, split="dev")]
+        random.Random(0).shuffle(candidates)
+        sample = candidates[:min(3, args.limit) if args.limit else 3]
+        if sample:
+            geometric_rows = []
+            for dataset, pair_id in sample:
+                print(f"Geometric experiment: {dataset}/{pair_id}", flush=True)
+                pair = load_pair(dataset, pair_id)
+                geometric_rows.extend(evaluate_view(pair.before, f"{dataset}/{pair_id}"))
+            synthetic = (args.out / "synthetic" if args.out is not None else
+                         results_dir() / ("synthetic-partial" if partial else "synthetic"))
+            synthetic.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(dir=synthetic) as staging:
+                output = Path(staging) / "geometric.csv"
+                _write_csv(output, GEOMETRIC_COLUMNS, geometric_rows)
+                output.replace(synthetic / "geometric.csv")
+            print(f"Saved geometric results to {synthetic}", flush=True)
+        else:
+            print("No dev Image Pairs available for the geometric experiment", flush=True)
 
 
 if __name__ == "__main__":
