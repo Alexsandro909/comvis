@@ -107,9 +107,10 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
     photometric_columns = "dataset variant detector kind strength pair_id precision recall f1 iou"
     curves = read_csv("photometric.csv", photometric_columns, "synthetic")
     strengths = [0, 0.25, 0.5, 0.75, 1]
-    assert len(curves) == 2 * 3 * 5 * 3
+    assert len(curves) == 2 * 3 * 5 * 5
     assert {(r["variant"], r["detector"]) for r in curves} == {
         ("baseline", "none"), ("plain", "sift"), ("robust", "sift"),
+        ("plain", "orb"), ("robust", "orb"),
     }
     assert {float(r["strength"]) for r in curves} == set(strengths)
     assert {r["kind"] for r in curves} == {"brightness", "gamma", "shadow"}
@@ -145,13 +146,11 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
         assert partial_manifest["dataset_filter"] == dataset_filter
         assert {path.name: path.read_bytes() for path in (results / "eval").iterdir()} == snapshot
 
-    run("--limit", "1", "--out", "custom-results", "--photometric-orb")
+    run("--limit", "1", "--out", "custom-results", "--skip-photometric-orb")
     assert (tmp_path / "custom-results" / "eval-partial" / "summary.csv").is_file()
     custom = read_csv("photometric.csv", photometric_columns, tmp_path / "custom-results" / "synthetic-partial")
-    assert len(custom) == 1 * 3 * 5 * 5
-    assert {(r["variant"], r["detector"]) for r in custom if r["detector"] == "orb"} == {
-        ("plain", "orb"), ("robust", "orb"),
-    }
+    assert len(custom) == 3 * 5 * 3
+    assert {r["detector"] for r in custom} == {"none", "sift"}
     assert read_csv("photometric.csv", photometric_columns, "synthetic") == curves
 
     run("--skip-photometric")
@@ -168,7 +167,8 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
     assert not app.exception
     captions = {caption.value for caption in app.caption}
     assert "Baseline: tuned on synthetic (dev split), created 2026-01-02." in captions
-    assert {"Plain: defaults.", "Robust: defaults."} <= captions
+    assert {f"{variant}: tuned on synthetic (dev split), created 2026-01-02."
+            for variant in ("Plain", "Robust")} <= captions
     assert tuned_id in app.dataframe[0].value["Params ID"].values
 
 

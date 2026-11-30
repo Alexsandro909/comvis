@@ -162,7 +162,7 @@ def main():
     )
     parser.add_argument("--skip-photometric", action="store_true", help="Skip the photometric experiment")
     parser.add_argument("--photometric-sample", type=int, default=20, help="Test Image Pairs sampled per dataset")
-    parser.add_argument("--photometric-orb", action="store_true", help="Also evaluate ORB")
+    parser.add_argument("--skip-photometric-orb", action="store_true", help="Skip ORB in the photometric experiment")
     args = parser.parse_args()
     if args.photometric_sample < 1:
         parser.error("--photometric-sample must be positive")
@@ -250,7 +250,7 @@ def main():
 
     if not args.skip_photometric:
         _run_photometric(pairs, synthetic, manifest, params, transient_detector,
-                         args.photometric_sample, args.photometric_orb)
+                         args.photometric_sample, not args.skip_photometric_orb)
 
     directory.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
