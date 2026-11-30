@@ -56,3 +56,32 @@ def test_prepares_eight_rectilinear_views_with_aligned_masks(tmp_path):
     edge_rows = (gt[:, [80, 256, 512, 768, 944]] == 255).sum(axis=0)
     np.testing.assert_allclose(edge_rows, 247, atol=6)
     assert np.mean((before[:, :, 0] > 127) == (gt != 0)) > 0.99
+
+def test_adapts_ground_truth_and_preserves_vehicle_pixels_for_scoring(tmp_path):
+    raw = tmp_path / "raw" / "PSCD"
+    image = np.full((90, 180, 3), 123, np.uint8)
+    labels = np.zeros(image.shape[:2], np.uint8)
+    mask = np.zeros_like(labels)
+    mask[40:50, 62:118] = 255
+    labels[40:50, 78:86] = 1
+    labels[40:50, 94:102] = 8
+    privacy = np.zeros_like(labels)
+    privacy[40:50, 88:92] = 255
+    for folder in ("t0", "t1"):
+        write(raw, folder, image)
+    write(raw, "mask", mask)
+    write(raw, "label_t0", np.where(labels == 1, labels, 0).astype(np.uint8))
+    write(raw, "label_t1", np.where(labels == 8, labels, 0).astype(np.uint8))
+    write(raw, "privacy_mask_t1", privacy)
+    classes = [{"name": name} for name in (
+        "ignore", "moving-object--vehicle", "moving-object--vehicle-group", "barrier",
+        "structure", "lane-marking", "object-traffic", "object-others", "human"
+    )]
+    (raw / "labels_vista2PSCD_66to11.json").write_text(json.dumps({"labels_vista2PSCD": classes}))
+
+    view = prepare(tmp_path) / "pairs" / "00000000_000"
+    gt = cv2.imread(str(view / "gt.png"), cv2.IMREAD_UNCHANGED)
+    valid = cv2.imread(str(view / "valid.png"), cv2.IMREAD_UNCHANGED)
+    # In the middle row x=400 and x=625 see the vehicle and person.
+    assert gt[384, [260, 400, 512, 625, 765]].tolist() == [255, 0, 0, 0, 255]
+    assert valid[384, [260, 400, 512, 625, 765]].tolist() == [255, 255, 0, 255, 255]

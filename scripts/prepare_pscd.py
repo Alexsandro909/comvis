@@ -7,6 +7,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from PIL import Image
 
 from streetchange.paths import data_dir
 
@@ -14,6 +15,20 @@ from streetchange.paths import data_dir
 WIDTH, HEIGHT = 1024, 768
 HEADINGS = range(0, 360, 45)
 BLOCK_SIZE = 10
+VEHICLE = "moving-object--vehicle"
+TRANSIENT_LABELS = {
+    VEHICLE, "moving-object--vehicle-group", "human", "group-of-human", "human-in-vehicle"
+}
+
+# Sakurada et al. (ICRA 2020), https://arxiv.org/abs/1811.11985
+# and https://sakuradaken.net/pscd/ describe t0/t1 as the Before/After,
+# mask_t0/t1 as per-time Change, label_t0/t1 as per-time semantic Change,
+# label_instance_t0/t1 as per-time instance IDs, attribute_t0/t1 as
+# 2D/3D annotations, and privacy_mask_t0/t1 as privacy exclusions.
+# The released mask is the union of mask_t0 and mask_t1. The two palette
+# JSON files explain the original 11 classes and the reduced 8 classes
+# used by label_t0_integ and label_t1_integ. Use the original labels to
+# distinguish individual vehicles from groups.
 
 
 def find_raw_root(base):
@@ -62,6 +77,25 @@ def write(path, image):
         raise OSError(f"Cannot write {path}")
 
 
+def semantic_classes(raw):
+    path = raw / "labels_vista2PSCD_66to11.json"
+    if not any((raw / f"label_{time}").exists() for time in ("t0", "t1")):
+        return {}
+    labels = json.loads(path.read_text(encoding="utf-8"))["labels_vista2PSCD"]
+    return {label["name"]: index for index, label in enumerate(labels)}
+
+
+def read_layer(path, shape, *, optional=False):
+    if optional and not path.exists():
+        return None
+    # Preserve palette indices, which OpenCV would expand to colours.
+    with Image.open(path) as image:
+        layer = np.asarray(image)
+    if layer.shape != shape:
+        raise ValueError(f"Expected a single-channel PSCD layer of shape {shape}: {path}")
+    return layer
+
+
 def assignments(names):
     blocks = sorted({int(name.stem) // BLOCK_SIZE for name in names})
     first = max(1, round(len(blocks) * 0.6))
@@ -80,6 +114,8 @@ def prepare(raw, output):
     if not names or names != sorted(p.name for p in (raw / "t1").glob("*.png")):
         raise ValueError("PSCD t0 and t1 must contain matching PNG filenames")
     blocks = assignments([Path(name) for name in names])
+    classes = semantic_classes(raw)
+    transient_ids = [classes[label] for label in TRANSIENT_LABELS if label in classes]
     split = {}
     maps = {}
     for name in names:
@@ -87,6 +123,17 @@ def prepare(raw, output):
         gt = read(raw / "mask" / name, cv2.IMREAD_GRAYSCALE)
         if before.shape != after.shape or gt.shape != before.shape[:2]:
             raise ValueError(f"Mismatched panorama and mask dimensions for {name}")
+        gt = gt != 0
+        valid = np.ones(gt.shape, dtype=bool)
+        for time in ("t0", "t1"):
+            if classes:
+                labels = read_layer(raw / f"label_{time}" / name, gt.shape)
+                gt &= ~np.isin(labels, transient_ids)
+            privacy = read_layer(raw / f"privacy_mask_{time}" / name, gt.shape, optional=True)
+            if privacy is not None:
+                valid &= privacy == 0
+        gt = (gt & valid).astype(np.uint8) * 255
+        valid = valid.astype(np.uint8) * 255
         index = Path(name).stem
         block = int(index) // BLOCK_SIZE
         if gt.shape not in maps:
@@ -95,12 +142,13 @@ def prepare(raw, output):
             pair_id = f"{index}_{heading:03}"
             directory = output / "pairs" / pair_id
             directory.mkdir(parents=True, exist_ok=True)
-            for filename, image in (("before.png", before), ("after.png", after), ("gt.png", gt)):
-                interpolation = cv2.INTER_NEAREST if filename == "gt.png" else cv2.INTER_LINEAR
+            for filename, image in (
+                ("before.png", before), ("after.png", after), ("gt.png", gt), ("valid.png", valid)
+            ):
+                interpolation = cv2.INTER_LINEAR if image.ndim == 3 else cv2.INTER_NEAREST
                 view = cv2.remap(image, map_x, map_y, interpolation, borderMode=cv2.BORDER_WRAP)
                 view[~covered] = 0
                 write(directory / filename, view)
-            write(directory / "valid.png", covered.astype(np.uint8) * 255)
             meta = {
                 "dataset": "pscd",
                 "pair_id": pair_id,
