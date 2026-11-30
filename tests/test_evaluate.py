@@ -60,6 +60,15 @@ def test_photometric_uses_registration_from_the_unperturbed_pair(tmp_path, monke
                for item in elements[first_chart - 4:first_chart])
     assert any("Registration is held fixed" in caption.value for caption in app.caption)
 
+    sidecar = results / "synthetic" / "photometric.json"
+    legacy = json.loads(sidecar.read_text(encoding="utf-8"))
+    legacy.pop("registration", None)
+    sidecar.write_text(json.dumps(legacy), encoding="utf-8")
+    app.run()
+    assert not app.exception
+    assert len(app.get("vega_lite_chart")) == 3
+    assert not any("Registration is held fixed" in caption.value for caption in app.caption)
+
 
 def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
     data = tmp_path / "data"

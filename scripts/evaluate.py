@@ -144,6 +144,7 @@ def _photometric_results(pairs, manifest, params, transient_detector, sample_siz
         "created": manifest["created"], "split": manifest["split"],
         "datasets": {dataset: len(ids) for dataset, ids in samples.items()},
         "n_pairs": sum(map(len, samples.values())), "strengths": PHOTOMETRIC_STRENGTHS,
+        "registration": "fixed",
         "seed": seed, "sample_size_per_dataset": sample_size, "orb": orb,
     }
     return rows, provenance

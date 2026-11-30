@@ -45,7 +45,10 @@ def show_photometric(path, run):
         return
 
     curves = pd.read_csv(path)
-    st.caption("The Nuisance is applied to the After. For Plain and Robust, Registration is held fixed at the unperturbed alignment.")
+    method = "The Nuisance is applied to the After."
+    if provenance.get("registration") == "fixed":
+        method += " For Plain and Robust, Registration is held fixed at the unperturbed alignment."
+    st.caption(method)
     for (dataset, kind), rows in curves.groupby(["dataset", "kind"], sort=False):
         st.markdown(f"**{DATASET_NAMES.get(dataset, dataset)}: {kind.capitalize()}**")
         count = provenance["datasets"][dataset]
