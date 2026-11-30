@@ -271,3 +271,32 @@ def test_explicit_sky_and_void_in_either_time_are_excluded_from_valid_only(tmp_p
     gt = cv2.imread(str(view / "gt.png"), cv2.IMREAD_GRAYSCALE)
     assert valid[384, [260, 400, 512, 625, 765]].tolist() == [255, 0, 255, 0, 255]
     assert gt[384, [260, 400, 512, 625, 765]].tolist() == [255] * 5
+
+
+def test_cross_split_revisit_drops_the_panorama_from_the_smaller_split(tmp_path):
+    raw = tmp_path / "raw" / "PSCD"
+    random = np.random.default_rng(7)
+    shape = (256, 512)
+    scene = random.integers(0, 256, shape, dtype=np.uint8)
+    revisit = np.roll(scene, 42, axis=1)
+    for index in (0, 10, 20, 100, 200):
+        image = {0: scene, 10: scene, 200: revisit}.get(index)
+        if image is None:
+            image = random.integers(0, 256, shape, dtype=np.uint8)
+        for time in ("t0", "t1"):
+            write(raw, time, image, index)
+            write(raw, f"label_{time}", np.zeros(shape, np.uint8), index)
+        write(raw, "mask", np.zeros(shape, np.uint8), index)
+    write_classes(raw, "ignore")
+    write_empty_sensor(raw, shape)
+
+    prepared = prepare(tmp_path, "--split-buffer", "0", "--revisit-min-inliers", "40")
+    manifest = json.loads((prepared / "split.json").read_text())
+    assert {int(pair.split("_")[0]) for pair in manifest} == {0, 10, 20, 100}
+    split_buffer = json.loads((prepared / "split_buffer.json").read_text())
+    assert split_buffer["revisit_min_inliers"] == 40
+    assert split_buffer["dropped_revisits"]
+    for revisit_record in split_buffer["dropped_revisits"]:
+        assert revisit_record["dropped_index"] == 200
+        assert revisit_record["partner_index"] in {0, 10}
+        assert revisit_record["inliers"] >= 40

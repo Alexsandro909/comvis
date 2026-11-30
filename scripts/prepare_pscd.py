@@ -1,6 +1,7 @@
 ﻿"""Prepare PSCD Views for Inspect, evaluation, and detector training."""
 
 import argparse
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -173,6 +174,81 @@ def assignments(names):
     return partitions, boundaries
 
 
+def revisit_inliers(first, second):
+    points_a, descriptors_a = first
+    points_b, descriptors_b = second
+    matches = cv2.BFMatcher().knnMatch(descriptors_a, descriptors_b, k=2)
+    # The panorama match allows more appearance change than registration.
+    good = [a for a, b in matches if a.distance < 0.88 * b.distance]
+    if len(good) < 4:
+        return 0
+    source = points_a[[match.queryIdx for match in good]]
+    target = points_b[[match.trainIdx for match in good]]
+    _, mask = cv2.findHomography(source, target, cv2.USAC_MAGSAC, 4.0)
+    return int(mask.sum()) if mask is not None else 0
+
+
+def find_revisits(raw, names, partitions, min_inliers):
+    split_sizes = Counter(partitions.values())
+    if len(split_sizes) < 2:
+        return []
+
+    # Cache SIFT once per Before panorama. Query every other split's
+    # descriptor index, then verify candidate pairs with exact matching.
+    sift = cv2.SIFT_create(nfeatures=1800)
+    features = {}
+    for name in names:
+        image = read(raw / "t0" / name, cv2.IMREAD_GRAYSCALE)
+        height, width = image.shape
+        if width > 1024:
+            image = cv2.resize(image, (1024, round(1024 * height / width)), interpolation=cv2.INTER_AREA)
+        keypoints, descriptors = sift.detectAndCompute(image, None)
+        if descriptors is not None and len(descriptors) >= 2:
+            features[int(Path(name).stem)] = np.float32([kp.pt for kp in keypoints]), descriptors
+
+    # Compare nearby cross-boundary indices directly. Rank longer-distance
+    # candidates by feature votes to keep full geometric checks tractable.
+    candidates = {
+        (first, second) for first in features for second in features
+        if 0 < second - first <= 48 and partitions[first] != partitions[second]
+    }
+    for split in split_sizes:
+        targets = [index for index in features if partitions[index] == split]
+        if not targets:
+            continue
+        gallery = [features[index][1] for index in targets]
+        matcher = cv2.FlannBasedMatcher(dict(algorithm=1, trees=4), dict(checks=64))
+        matcher.add(gallery)
+        matcher.train()
+        neighbors = min(8, sum(len(descriptors) for descriptors in gallery))
+        for index, (_, descriptors) in features.items():
+            if partitions[index] == split:
+                continue
+            matches = matcher.knnMatch(descriptors, k=neighbors)
+            votes = Counter(target for row in matches for target in {match.imgIdx for match in row})
+            for target, votes_for_target in votes.most_common(12):
+                if votes_for_target >= 8:
+                    candidates.add(tuple(sorted((index, targets[target]))))
+
+    print(f"Checking {len(candidates)} cross-split revisit candidates", flush=True)
+    preference = {"train": 2, "dev": 1, "test": 0}
+
+    def priority(index):
+        split = partitions[index]
+        return split_sizes[split], preference[split]
+
+    revisits = []
+    for first, second in sorted(candidates):
+        inliers = max(
+            revisit_inliers(features[first], features[second]),
+            revisit_inliers(features[second], features[first]),
+        )
+        if inliers >= min_inliers:
+            dropped, partner = sorted((first, second), key=priority)
+            revisits.append({"dropped_index": dropped, "partner_index": partner, "inliers": inliers})
+    return revisits
+
+
 def write_vehicle_crops(directory, pair_id, time, image, instances, vehicles, valid, min_size):
     vehicle_pixels = vehicles & (instances != 0)
     count = 0
@@ -209,7 +285,7 @@ def change_instances(before, after, gt):
     return labels
 
 
-def prepare(raw, output, *, min_vehicle_size, split_buffer, published_mask):
+def prepare(raw, output, *, min_vehicle_size, split_buffer, published_mask, revisit_min_inliers):
     names = sorted(p.name for p in (raw / "t0").glob("*.png"))
     if not names or names != sorted(p.name for p in (raw / "t1").glob("*.png")):
         raise ValueError("PSCD t0 and t1 must contain matching PNG filenames")
@@ -233,11 +309,17 @@ def prepare(raw, output, *, min_vehicle_size, split_buffer, published_mask):
     crop_dir.mkdir(parents=True)
     crop_count = 0
     sensor = sensor_footprint(raw, output, names, published_mask)
+    candidates = [name for name in names if int(Path(name).stem) not in dropped]
+    partitions = {int(Path(name).stem): blocks[int(Path(name).stem) // BLOCK_SIZE] for name in candidates}
+    revisits = find_revisits(raw, candidates, partitions, revisit_min_inliers)
+    revisit_drops = {record["dropped_index"] for record in revisits}
+    print(f"Cross-split revisits: dropped {len(revisit_drops)} panoramas "
+          f"from {len(revisits)} confirmed matches", flush=True)
     split = {}
     maps = {}
     for name in names:
         index = Path(name).stem
-        if int(index) in dropped:
+        if int(index) in dropped or int(index) in revisit_drops:
             continue
         before, after = (read(raw / time / name, cv2.IMREAD_COLOR) for time in ("t0", "t1"))
         gt = read(raw / "mask" / name, cv2.IMREAD_GRAYSCALE)
@@ -304,6 +386,8 @@ def prepare(raw, output, *, min_vehicle_size, split_buffer, published_mask):
         "panoramas_each_side": split_buffer,
         "boundary_indices": boundaries,
         "dropped_indices": sorted(dropped),
+        "revisit_min_inliers": revisit_min_inliers,
+        "dropped_revisits": revisits,
     }
     (output / "split_buffer.json").write_text(json.dumps(buffer_metadata, indent=2) + "\n", encoding="utf-8")
     for partition in ("train", "dev", "test"):
@@ -318,11 +402,15 @@ def main():
     parser.add_argument("--min-vehicle-size", type=int, default=32, help="Minimum crop short side in pixels")
     parser.add_argument("--split-buffer", type=int, default=BLOCK_SIZE,
                         help="Panorama indices to drop on each side of each split boundary")
+    parser.add_argument("--revisit-min-inliers", type=int, default=40,
+                        help="Minimum RANSAC inliers for a cross-split revisit (default: 40)")
     args = parser.parse_args()
     if args.min_vehicle_size < 1:
         parser.error("--min-vehicle-size must be positive")
     if args.split_buffer < 0:
         parser.error("--split-buffer must be nonnegative")
+    if args.revisit_min_inliers < 4:
+        parser.error("--revisit-min-inliers must be at least 4")
     data = data_dir()
     raw = args.raw_root or find_raw_root(data / "raw" / "PSCD")
     output = data / "prepared" / "pscd"
@@ -333,7 +421,8 @@ def main():
     with TemporaryDirectory(prefix=".pscd-", dir=output.parent) as staging:
         prepared = Path(staging) / "pscd"
         prepare(raw, prepared, min_vehicle_size=args.min_vehicle_size, split_buffer=args.split_buffer,
-                published_mask=data / "raw" / "PSCD" / "sensor_mask.jpeg")
+                published_mask=data / "raw" / "PSCD" / "sensor_mask.jpeg",
+                revisit_min_inliers=args.revisit_min_inliers)
         prepared.rename(output)
     print(f"Runtime: {perf_counter() - start:.1f} s")
 
