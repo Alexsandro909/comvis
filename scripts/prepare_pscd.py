@@ -111,8 +111,15 @@ def read_layer(path, shape, *, optional=False):
     return layer
 
 
-def sensor_footprint(raw, output, names):
+def sensor_footprint(raw, output, names, published_mask):
     first = read(raw / "t0" / names[0], cv2.IMREAD_COLOR)
+    if published_mask.is_file():
+        mask = read(published_mask, cv2.IMREAD_GRAYSCALE)
+        height, width = first.shape[:2]
+        footprint = cv2.resize((mask >= 128).astype(np.uint8), (width, height),
+                               interpolation=cv2.INTER_NEAREST) != 0
+        save_sensor(output, footprint, first, "Published")
+        return footprint
     supplied = read_layer(raw / "sensor_mask.png", first.shape[:2], optional=True)
     if supplied is not None:
         return supplied != 0
@@ -134,14 +141,21 @@ def sensor_footprint(raw, output, names):
     stable = (variance.max(axis=2) <= SENSOR_STD_THRESHOLD**2).astype(np.uint8)
     _, components = cv2.connectedComponents(stable, connectivity=8)
     bottom = np.unique(components[-1])
-    footprint = np.isin(components, bottom[bottom != 0])
+    connected = np.isin(components, bottom[bottom != 0]).astype(np.uint8)
+    contours, _ = cv2.findContours(connected, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    filled_hulls = np.zeros_like(connected)
+    for contour in contours:
+        cv2.fillConvexPoly(filled_hulls, cv2.convexHull(contour), 1)
+    footprint = cv2.dilate(filled_hulls, np.ones((17, 17), np.uint8)) != 0
+    save_sensor(output, footprint, mean.round().astype(np.uint8), "Estimated")
+    return footprint
 
+
+def save_sensor(output, footprint, composite, source):
     write(output / "sensor_mask.png", footprint.astype(np.uint8) * 255)
-    composite = mean.round().astype(np.uint8)
     composite[footprint] = 0.45 * composite[footprint] + 0.55 * np.array([0, 0, 255])
     write(output / "sensor_composite.png", composite)
-    print(f"Derived sensor footprint: {footprint.mean():.4%} of panorama pixels", flush=True)
-    return footprint
+    print(f"{source} sensor footprint: {footprint.mean():.4%} of panorama pixels", flush=True)
 
 
 def assignments(names):
@@ -195,7 +209,7 @@ def change_instances(before, after, gt):
     return labels
 
 
-def prepare(raw, output, *, min_vehicle_size, split_buffer):
+def prepare(raw, output, *, min_vehicle_size, split_buffer, published_mask):
     names = sorted(p.name for p in (raw / "t0").glob("*.png"))
     if not names or names != sorted(p.name for p in (raw / "t1").glob("*.png")):
         raise ValueError("PSCD t0 and t1 must contain matching PNG filenames")
@@ -218,7 +232,7 @@ def prepare(raw, output, *, min_vehicle_size, split_buffer):
     crop_dir = output / "vehicles" / "train"
     crop_dir.mkdir(parents=True)
     crop_count = 0
-    sensor = sensor_footprint(raw, output, names)
+    sensor = sensor_footprint(raw, output, names, published_mask)
     split = {}
     maps = {}
     for name in names:
@@ -318,7 +332,8 @@ def main():
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".pscd-", dir=output.parent) as staging:
         prepared = Path(staging) / "pscd"
-        prepare(raw, prepared, min_vehicle_size=args.min_vehicle_size, split_buffer=args.split_buffer)
+        prepare(raw, prepared, min_vehicle_size=args.min_vehicle_size, split_buffer=args.split_buffer,
+                published_mask=data / "raw" / "PSCD" / "sensor_mask.jpeg")
         prepared.rename(output)
     print(f"Runtime: {perf_counter() - start:.1f} s")
 

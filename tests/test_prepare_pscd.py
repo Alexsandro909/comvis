@@ -222,7 +222,8 @@ def test_estimates_sensor_footprint_from_all_panoramas(tmp_path):
 
     prepared = prepare(tmp_path)
     sensor = cv2.imread(str(prepared / "sensor_mask.png"), cv2.IMREAD_GRAYSCALE)
-    np.testing.assert_array_equal(sensor, footprint.astype(np.uint8) * 255)
+    expected = cv2.dilate(footprint.astype(np.uint8), np.ones((17, 17), np.uint8))
+    np.testing.assert_array_equal(sensor, expected * 255)
     assert (prepared / "sensor_composite.png").is_file()
     view = prepared / "pairs" / "00000000_000"
     valid = cv2.imread(str(view / "valid.png"), cv2.IMREAD_GRAYSCALE)
@@ -230,6 +231,25 @@ def test_estimates_sensor_footprint_from_all_panoramas(tmp_path):
     assert valid[650, 512] == 0
     assert valid[240, 512] == 255
     assert gt[650, 512] == 255
+
+
+def test_published_sensor_mask_takes_precedence_and_resizes_as_binary(tmp_path):
+    base = tmp_path / "raw" / "PSCD"
+    raw = base / "nested"
+    shape = (90, 180)
+    for folder in ("t0", "t1", "mask", "label_t0", "label_t1"):
+        write(raw, folder, np.zeros(shape, np.uint8))
+    write_classes(raw, "ignore")
+    write_empty_sensor(raw, shape)
+    published = np.full((45, 90), 12, np.uint8)
+    published[27:, 43:47] = 240
+    assert cv2.imwrite(str(base / "sensor_mask.jpeg"), published)
+    prepared = prepare(tmp_path)
+    actual = cv2.imread(str(prepared / "sensor_mask.png"), cv2.IMREAD_GRAYSCALE)
+    expected = cv2.resize((published >= 128).astype(np.uint8) * 255, (180, 90),
+                          interpolation=cv2.INTER_NEAREST)
+    np.testing.assert_array_equal(actual, expected)
+    assert (prepared / "sensor_composite.png").is_file()
 
 
 def test_explicit_sky_and_void_in_either_time_are_excluded_from_valid_only(tmp_path):
