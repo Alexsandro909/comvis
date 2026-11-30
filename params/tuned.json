@@ -1,0 +1,113 @@
+{
+  "_meta": {
+    "dataset": [
+      "pscd",
+      "vlcmucd"
+    ],
+    "split": "dev",
+    "created": "2026-11-30T02:54:35.130558+00:00",
+    "seed": 0,
+    "sample_size": {
+      "pscd": 150,
+      "vlcmucd": 150
+    },
+    "dev_f1": {
+      "baseline": {
+        "default": 0.13066509540382376,
+        "tuned": 0.13198045511673454
+      },
+      "plain": {
+        "default": 0.12802620870880818,
+        "tuned": 0.1288200408138143
+      },
+      "robust": {
+        "default": 0.13559137597246654,
+        "tuned": 0.15575500127273212
+      }
+    }
+  },
+  "baseline": {
+    "working_long_side": 1024,
+    "min_inliers": 15,
+    "min_overlap": 0.5,
+    "border_erode_px": 2,
+    "suppress_overlap": 0.5,
+    "blur_ksize": 5,
+    "diff_threshold": 45,
+    "morph_ksize": 5,
+    "ratio_test": 0.75,
+    "ransac_threshold_px": 3.0,
+    "max_features": 2000,
+    "min_region_area": 100,
+    "direction_blur_ksize": 5,
+    "direction_floor": 0.002,
+    "direction_canny_low": 50,
+    "direction_canny_high": 150,
+    "direction_min_pixels": 50,
+    "direction_ring_px": 4,
+    "robust_search_radius": 2,
+    "robust_gradient_floor": 0.25,
+    "robust_chroma_floor": 6.0,
+    "robust_census_floor": 1,
+    "robust_min_votes": 2,
+    "shadow_min_value_drop": 0.2,
+    "shadow_hue_tolerance": 8,
+    "shadow_saturation_tolerance": 24
+  },
+  "plain": {
+    "working_long_side": 1024,
+    "min_inliers": 15,
+    "min_overlap": 0.5,
+    "border_erode_px": 2,
+    "suppress_overlap": 0.5,
+    "blur_ksize": 5,
+    "diff_threshold": 25,
+    "morph_ksize": 5,
+    "ratio_test": 0.75,
+    "ransac_threshold_px": 3.0,
+    "max_features": 2000,
+    "min_region_area": 350,
+    "direction_blur_ksize": 5,
+    "direction_floor": 0.002,
+    "direction_canny_low": 50,
+    "direction_canny_high": 150,
+    "direction_min_pixels": 50,
+    "direction_ring_px": 4,
+    "robust_search_radius": 2,
+    "robust_gradient_floor": 0.25,
+    "robust_chroma_floor": 6.0,
+    "robust_census_floor": 1,
+    "robust_min_votes": 2,
+    "shadow_min_value_drop": 0.2,
+    "shadow_hue_tolerance": 8,
+    "shadow_saturation_tolerance": 24
+  },
+  "robust": {
+    "working_long_side": 1024,
+    "min_inliers": 15,
+    "min_overlap": 0.5,
+    "border_erode_px": 2,
+    "suppress_overlap": 0.5,
+    "blur_ksize": 5,
+    "diff_threshold": 25,
+    "morph_ksize": 3,
+    "ratio_test": 0.75,
+    "ransac_threshold_px": 3.0,
+    "max_features": 2000,
+    "min_region_area": 100,
+    "direction_blur_ksize": 5,
+    "direction_floor": 0.002,
+    "direction_canny_low": 50,
+    "direction_canny_high": 150,
+    "direction_min_pixels": 50,
+    "direction_ring_px": 4,
+    "robust_search_radius": 2,
+    "robust_gradient_floor": 0.5,
+    "robust_chroma_floor": 12.0,
+    "robust_census_floor": 2,
+    "robust_min_votes": 1,
+    "shadow_min_value_drop": 0.2,
+    "shadow_hue_tolerance": 8,
+    "shadow_saturation_tolerance": 24
+  }
+}
