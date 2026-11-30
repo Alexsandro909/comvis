@@ -1,6 +1,7 @@
 """Public interface for Street Change Detection."""
 
 from .analysis import analyze
+from .transient import default_transient_detector
 from .params import Params, load_params
 from .photos import load_photo, map_bbox
 from .scoring import corner_error, score
@@ -33,6 +34,7 @@ __all__ = [
     "Variant",
     "analyze",
     "corner_error",
+    "default_transient_detector",
     "load_params",
     "load_photo",
     "map_bbox",
