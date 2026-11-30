@@ -54,9 +54,22 @@ def test_evaluate_browses_saved_worst_image_pairs_for_selected_run(tmp_path, mon
 def test_evaluate_shows_dev_vehicle_reliability_beside_robust_test_suppression(tmp_path, monkeypatch):
     results = tmp_path / "results"
     monkeypatch.setenv("STREETCHANGE_RESULTS", str(results))
+    models = tmp_path / "models"
+    monkeypatch.setenv("STREETCHANGE_MODELS", str(models))
     page = Path(__file__).resolve().parents[1] / "app" / "pages" / "evaluate.py"
     app = AppTest.from_file(str(page)).run()
     assert any("No vehicle detector trained yet" in item.value for item in app.info)
+
+    models.mkdir()
+    (models / "vehicle_hog_svm.joblib").touch()
+    app.run()
+    assert not app.exception
+    assert any(
+        item.value == "No vehicle detector scores saved yet. "
+        "Run `uv run python scripts/train_vehicle_detector.py` to save dev scores."
+        for item in app.info
+    )
+    assert all("No vehicle detector trained yet" not in item.value for item in app.info)
 
     detector = results / "detector"
     detector.mkdir(parents=True)

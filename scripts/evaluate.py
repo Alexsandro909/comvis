@@ -183,7 +183,7 @@ def _worst_images(pair, analysis):
         crop = suppressed[top:bottom, left:right]
         crop[mask != 0] = (128, 128, 128)
         cv2.rectangle(suppressed, (left, top), (right - 1, bottom - 1), (150, 150, 150), 1)
-        label = f"Suppressed: {item.reason}"
+        label = item.label
         font = cv2.FONT_HERSHEY_SIMPLEX
         label_width = cv2.getTextSize(label, font, 0.45, 1)[0][0]
         origin = (max(0, min(left, width - label_width)), min(height - 1, max(12, top - 3)))

@@ -5,7 +5,8 @@ import numpy as np
 import plotly.express as px
 import streamlit as st
 
-from streetchange.paths import results_dir
+from streetchange.paths import models_dir, results_dir
+from streetchange.transient import MODEL_FILENAME
 
 
 LABELS = {
@@ -231,7 +232,11 @@ def _show_detector_results(report_path, per_pair_path):
     reliability, suppression = st.columns(2)
     with reliability:
         if not report_path.is_file():
-            st.info("No vehicle detector trained yet.")
+            if (models_dir() / MODEL_FILENAME).is_file():
+                st.info("No vehicle detector scores saved yet. "
+                        "Run `uv run python scripts/train_vehicle_detector.py` to save dev scores.")
+            else:
+                st.info("No vehicle detector trained yet.")
         else:
             report = json.loads(report_path.read_text(encoding="utf-8"))
             scope = f"PSCD {report['split']} split"
