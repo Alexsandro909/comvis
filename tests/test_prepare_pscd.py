@@ -119,6 +119,7 @@ def test_adapts_ground_truth_and_preserves_vehicle_pixels_for_scoring(tmp_path, 
     assert "00000000_000" in list_pairs("pscd", "train")
     view = load_pair("pscd", "00000000_000")
     assert view.gt.dtype == view.valid.dtype == np.bool_
+    assert "sky is scored" in view.meta["valid_note"]
     # In the middle row x=400 and x=625 see the vehicle and person.
     assert view.gt[384, [260, 400, 512, 625, 765]].tolist() == [True, False, True, False, True]
     assert view.valid[384, [260, 400, 512, 625, 765]].tolist() == [True, True, False, True, True]

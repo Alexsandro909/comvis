@@ -34,6 +34,11 @@ TRANSIENT_LABELS = {
 # JSON files explain the original 11 classes and the reduced 8 classes
 # used by label_t0_integ and label_t1_integ. Use the original labels to
 # distinguish individual vehicles from groups.
+# PSCD sky is scored wherever it shares the Ignore label with unchanged street pixels and no other exclusion applies.
+VALID_NOTE = (
+    "PSCD sky is scored wherever it shares the Ignore label with unchanged street pixels "
+    "and no other exclusion applies."
+)
 
 
 def find_raw_root(base):
@@ -276,6 +281,7 @@ def prepare(raw, output, *, min_vehicle_size, split_buffer):
                 "location": f"panorama-index-block-{block:03}",
                 "panorama_id": index,
                 "heading_deg": heading,
+                "valid_note": VALID_NOTE,
             }
             (directory / "meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
             split[pair_id] = blocks[block]
