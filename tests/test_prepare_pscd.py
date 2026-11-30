@@ -20,6 +20,11 @@ def write(root, folder, image, index=0):
     assert cv2.imwrite(str(directory / f"{index:08}.png"), image)
 
 
+def write_classes(raw, *names):
+    classes = [{"name": name} for name in names]
+    (raw / "labels_vista2PSCD_66to11.json").write_text(json.dumps({"labels_vista2PSCD": classes}))
+
+
 def prepare(data, *options):
     subprocess.run(
         [sys.executable, str(SCRIPT), *options],
@@ -42,7 +47,9 @@ def test_prepares_eight_rectilinear_views_with_aligned_masks(tmp_path, cropped):
     mask = above_plane.astype(np.uint8) * 255
     for folder in ("t0", "t1"):
         write(raw, folder, cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR))
+        write(raw, f"label_{folder}", np.zeros_like(mask))
     write(raw, "mask", mask)
+    write_classes(raw, "ignore")
 
     prepared = prepare(tmp_path)
     split = json.loads((prepared / "split.json").read_text())
@@ -61,6 +68,22 @@ def test_prepares_eight_rectilinear_views_with_aligned_masks(tmp_path, cropped):
     edge_rows = (gt[:, [80, 256, 512, 768, 944]] == 255).sum(axis=0)
     np.testing.assert_allclose(edge_rows, 247, atol=6)
     assert np.mean((before[:, :, 0] > 127) == (gt != 0)) > 0.99
+
+
+def test_missing_semantics_fail_before_publishing(tmp_path):
+    raw = tmp_path / "raw" / "PSCD"
+    image = np.zeros((90, 180), np.uint8)
+    for folder in ("t0", "t1", "mask"):
+        write(raw, folder, image)
+    write_classes(raw, "ignore")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT)],
+        env={**os.environ, "STREETCHANGE_DATA": str(tmp_path)},
+        capture_output=True, text=True,
+    )
+    assert result.returncode != 0
+    assert "Missing PSCD semantic labels" in result.stderr
+    assert not (tmp_path / "prepared" / "pscd").exists()
 
 def test_adapts_ground_truth_and_preserves_vehicle_pixels_for_scoring(tmp_path, monkeypatch):
     raw = tmp_path / "raw" / "PSCD"

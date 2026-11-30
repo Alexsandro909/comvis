@@ -79,10 +79,15 @@ def write(path, image):
         raise OSError(f"Cannot write {path}")
 
 
-def semantic_classes(raw):
+def semantic_classes(raw, names):
     path = raw / "labels_vista2PSCD_66to11.json"
-    if not any((raw / f"label_{time}").exists() for time in ("t0", "t1")):
-        return {}
+    if not path.is_file():
+        raise ValueError(f"Missing PSCD semantic class definitions: {path}")
+    for time in ("t0", "t1"):
+        folder = raw / f"label_{time}"
+        missing = set(names) - {file.name for file in folder.glob("*.png")}
+        if missing:
+            raise ValueError(f"Missing PSCD semantic labels: {folder / min(missing)}")
     labels = json.loads(path.read_text(encoding="utf-8"))["labels_vista2PSCD"]
     return {label["name"]: index for index, label in enumerate(labels)}
 
@@ -152,7 +157,7 @@ def prepare(raw, output, *, min_vehicle_size):
     if not names or names != sorted(p.name for p in (raw / "t1").glob("*.png")):
         raise ValueError("PSCD t0 and t1 must contain matching PNG filenames")
     blocks = assignments([Path(name) for name in names])
-    classes = semantic_classes(raw)
+    classes = semantic_classes(raw, names)
     transient_ids = [classes[label] for label in TRANSIENT_LABELS if label in classes]
     crop_dir = output / "vehicles" / "train"
     crop_dir.mkdir(parents=True)
@@ -173,10 +178,9 @@ def prepare(raw, output, *, min_vehicle_size):
         instances = []
         vehicles = []
         for time in ("t0", "t1"):
-            if classes:
-                labels = read_layer(raw / f"label_{time}" / name, gt.shape)
-                gt &= ~np.isin(labels, transient_ids)
-                vehicles.append((labels == classes.get(VEHICLE, -1)).astype(np.uint8))
+            labels = read_layer(raw / f"label_{time}" / name, gt.shape)
+            gt &= ~np.isin(labels, transient_ids)
+            vehicles.append((labels == classes.get(VEHICLE, -1)).astype(np.uint8))
             instances.append(read_layer(raw / f"label_instance_{time}" / name, gt.shape, optional=True))
             privacy = read_layer(raw / f"privacy_mask_{time}" / name, gt.shape, optional=True)
             if privacy is not None:
@@ -206,7 +210,7 @@ def prepare(raw, output, *, min_vehicle_size):
             if all(layer is not None for layer in instances):
                 before_ids, after_ids = (project(layer) for layer in instances)
                 write(directory / "instances.png", change_instances(before_ids, after_ids, gt_view))
-                if blocks[block] == "train" and vehicles:
+                if blocks[block] == "train":
                     for time, image, ids, vehicle_mask in zip(
                         ("before", "after"), (before_view, after_view), (before_ids, after_ids), vehicles
                     ):
