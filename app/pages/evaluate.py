@@ -76,6 +76,8 @@ if vehicle_report.is_file():
     recall.metric("Recall", f"{vehicle['recall']:.1%}")
     st.caption(f"PSCD {vehicle['split']} split at IoU ≥ 0.5. "
                f"{vehicle['n_positive']:,} annotated vehicle instances.")
+    if vehicle.get("scope"):
+        st.caption(vehicle["scope"])
 
 selected_run = None
 saved_runs = {

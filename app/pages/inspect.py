@@ -4,7 +4,9 @@ import pandas as pd
 import streamlit as st
 
 from streetchange import FeatureDetector, Variant, analyze, default_transient_detector, load_photo, map_bbox, score
+from streetchange._vehicle import MODEL_FILENAME
 from streetchange.datasets import available_datasets, list_pairs, load_pair
+from streetchange.paths import models_dir
 
 
 DATASET_NAMES = {"pscd": "PSCD", "vlcmucd": "VL-CMU-CD"}
@@ -75,6 +77,9 @@ with detector_column:
     detector = st.selectbox("Feature detector", list(FeatureDetector),
                             format_func=lambda value: value.value.upper(),
                             disabled=variant == Variant.BASELINE)
+
+if variant == Variant.ROBUST and not (models_dir() / MODEL_FILENAME).is_file():
+    st.info("Vehicle suppression is off. Run `uv run python scripts/train_vehicle_detector.py` to train the model.")
 
 result = analyze(before, after, variant=variant, detector=detector,
                  transient_detector=default_transient_detector() if variant == Variant.ROBUST else None)
