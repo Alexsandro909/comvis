@@ -6,6 +6,8 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 from streamlit.testing.v1 import AppTest
 
+from streetchange import FeatureDetector, Variant
+
 
 def _check_page(app: AppTest, title: str) -> None:
     if app.exception:
@@ -32,6 +34,16 @@ def main() -> None:
     after.getexif()[274] = 6
     app.file_uploader(key="before_photo").upload("before.png", _png(before), "image/png")
     app.file_uploader(key="after_photo").upload("after.png", _png(after), "image/png")
+    app.run()
+    _check_page(app, "Inspect")
+    variant = next(control for control in app.selectbox if control.label == "Pipeline Variant")
+    detector = next(control for control in app.selectbox if control.label == "Feature detector")
+    if variant.value != Variant.ROBUST or detector.value != FeatureDetector.SIFT:
+        raise RuntimeError("Inspect did not preselect Robust and SIFT.")
+    if "Robust" not in variant.options:
+        raise RuntimeError("Inspect did not offer the Robust Pipeline Variant.")
+
+    variant.select(Variant.BASELINE)
     app.run()
     _check_page(app, "Inspect")
     images = len(app.image)
