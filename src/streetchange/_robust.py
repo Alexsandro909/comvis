@@ -15,6 +15,11 @@ def compare_robust(
     A recolour across most of the Image Pair can be interpreted as lighting.
     Changes within the warp-border guard band can be suppressed.
     """
+    cues = _prepare_cues(before, after, valid, params)
+    return _vote_and_clean(cues, params)
+
+
+def _prepare_cues(before, after, valid, params):
     before_gray = cv2.cvtColor(before, cv2.COLOR_BGR2GRAY)
     saturated = ((before <= 5) | (before >= 250) | (after <= 5) | (after >= 250)).any(axis=-1)
     unsaturated = valid & ~saturated
@@ -33,30 +38,38 @@ def compare_robust(
     # Census uses a 3x3 window, so the Sobel guard also covers census.
     feature_valid = _interior(valid, params.blur_ksize // 2 + 1)
     search_radius = params.robust_search_radius
-    # Opening and closing each apply two kernel passes.
-    morphology_reach = 4 * (params.morph_ksize // 2)
-    vote_valid = _interior(feature_valid, search_radius + morphology_reach) & usable
-    feature_valid &= usable
+    comparable = feature_valid & usable
 
     gradient_distance = _neighbourhood_distance(
-        _gradient(before_gray, params), _gradient(after_gray, params), feature_valid, search_radius
+        _gradient(before_gray, params), _gradient(after_gray, params), comparable, search_radius
     )
     # Compress strong Sobel peaks so a dark outline cannot drown out interior texture loss.
-    votes = _cue_vote(
-        np.log1p(gradient_distance), vote_valid, np.log1p(params.robust_gradient_floor)
-    ).astype(np.uint8)
     chroma_distance = _neighbourhood_distance(
         before_lab[..., 1:].astype(np.float32), after_lab[..., 1:].astype(np.float32),
-        feature_valid, search_radius,
+        comparable, search_radius,
     )
-    votes += _cue_vote(chroma_distance, vote_valid, params.robust_chroma_floor)
     census_distance = _neighbourhood_distance(
-        _census(before_gray), _census(after_gray), feature_valid, search_radius
+        _census(before_gray), _census(after_gray), comparable, search_radius
     )
+    return (
+        np.log1p(gradient_distance), chroma_distance, census_distance,
+        feature_valid, usable, _shadow_pixels(before, after, params),
+    )
+
+
+def _vote_and_clean(cues, params):
+    gradient_distance, chroma_distance, census_distance, feature_valid, usable, shadow = cues
+    # Opening and closing each apply two kernel passes.
+    reach = params.robust_search_radius + 4 * (params.morph_ksize // 2)
+    vote_valid = _interior(feature_valid, reach) & usable
+    votes = _cue_vote(
+        gradient_distance, vote_valid, np.log1p(params.robust_gradient_floor)
+    ).astype(np.uint8)
+    votes += _cue_vote(chroma_distance, vote_valid, params.robust_chroma_floor)
     votes += _cue_vote(census_distance, vote_valid, params.robust_census_floor)
 
-    eligible = vote_valid & ~_shadow_pixels(before, after, params)
-    mask = ((votes >= 2) & eligible).astype(np.uint8)
+    eligible = vote_valid & ~shadow
+    mask = ((votes >= params.robust_min_votes) & eligible).astype(np.uint8)
     size = (params.morph_ksize, params.morph_ksize)
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, size)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)

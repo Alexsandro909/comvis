@@ -18,6 +18,7 @@ import numpy as np
 import streetchange
 from streetchange import FeatureDetector, Variant, analyze, load_params, score
 from streetchange.datasets import available_datasets, list_pairs, load_pair
+from streetchange.params import tuning_metadata
 from streetchange.paths import results_dir
 from streetchange.geometric_experiment import COLUMNS as GEOMETRIC_COLUMNS, MAGNITUDES, evaluate_view, sample_pairs
 from streetchange.perturb import photometric
@@ -183,6 +184,7 @@ def main():
     start = perf_counter()
     created = datetime.now(timezone.utc).isoformat()
     params = {variant: load_params(variant) for variant in Variant}
+    tuning = tuning_metadata(params)
     combinations = {
         variant: list(FeatureDetector) if variant != Variant.BASELINE else [FeatureDetector.SIFT]
         for variant in Variant
@@ -230,6 +232,9 @@ def main():
             for variant, detectors in combinations.items() if detectors
         },
     }
+    if tuning:
+        manifest["tuning"] = tuning
+
     geometric_rows = []
     sample = []
     if not args.skip_geometric:

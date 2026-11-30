@@ -93,6 +93,24 @@ else:
 
     summary = pd.read_csv(directory / "summary.csv", dtype={"params_id": str})
     st.caption("Test split. Metrics and runtime are averaged per Image Pair.")
+    tuning = run.get("tuning", {})
+    for variant in summary["variant"].unique():
+        label = variant.capitalize()
+        if variant not in tuning:
+            st.caption(f"{label}: tuning provenance unavailable.")
+            continue
+        source = tuning[variant]
+        if source is None:
+            st.caption(f"{label}: defaults.")
+            continue
+        datasets = source.get("dataset")
+        if isinstance(datasets, str):
+            datasets = [datasets]
+        if datasets and source.get("split") and source.get("created"):
+            names = ", ".join(DATASET_NAMES.get(dataset, dataset) for dataset in datasets)
+            st.caption(f"{label}: tuned on {names} ({source['split']} split), created {source['created']}.")
+        else:
+            st.caption(f"{label}: tuned, provenance unavailable.")
     for dataset, rows in summary.groupby("dataset", sort=False):
         st.subheader(DATASET_NAMES.get(dataset, dataset))
         if dataset == "vlcmucd":

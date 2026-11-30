@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from time import perf_counter
 
 import cv2
@@ -8,7 +9,20 @@ from ._regions import extract_regions
 from ._registration import register
 from ._robust import compare_robust
 from .params import Params, load_params
-from .types import Analysis, FeatureDetector, SuppressedRegion, TransientObjectDetector, Variant
+from .types import (
+    Analysis, FeatureDetector, RegistrationQuality, SuppressedRegion, TransientObjectDetector, Variant,
+)
+
+
+@dataclass(frozen=True, eq=False)
+class _PreparedPair:
+    before: np.ndarray
+    warped_after: np.ndarray
+    comparison_after: np.ndarray
+    valid: np.ndarray
+    registration: RegistrationQuality | None
+    low_confidence: bool
+    scale: float
 
 
 def analyze(
@@ -25,6 +39,37 @@ def analyze(
     if params is None:
         params = load_params(variant)
 
+    pair = _prepare_pair(before, after, detector if variant != Variant.BASELINE else None, params)
+    if variant == Variant.ROBUST:
+        mask, scores = compare_robust(pair.before, pair.comparison_after, pair.valid, params)
+    else:
+        difference = _brightness_difference(pair.before, pair.comparison_after, params.blur_ksize)
+        mask, scores = _threshold_brightness(difference, params)
+    mask, regions = _prediction(mask, scores, pair.valid, params)
+    regions = classify_directions(regions, pair.before, pair.warped_after, pair.valid, params)
+    suppressed = []
+    if variant == Variant.ROBUST and transient_detector is not None:
+        boxes = transient_detector.detect(pair.before) + transient_detector.detect(pair.warped_after)
+        regions, suppressed = _suppress_regions(mask, regions, boxes, params)
+
+    return Analysis(
+        variant=variant,
+        detector=detector if pair.registration is not None else None,
+        before=pair.before,
+        warped_after=pair.warped_after,
+        mask=mask,
+        valid=pair.valid,
+        regions=regions,
+        suppressed=suppressed,
+        registration=pair.registration,
+        low_confidence=pair.low_confidence,
+        scale=pair.scale,
+        runtime_s=perf_counter() - start,
+        params=params,
+    )
+
+
+def _prepare_pair(before, after, detector, params):
     height, width = before.shape[:2]
     scale = max(height, width) / params.working_long_side
     size = (max(1, round(width / scale)), max(1, round(height / scale)))
@@ -33,7 +78,7 @@ def analyze(
 
     registration = None
     low_confidence = False
-    if variant == Variant.BASELINE:
+    if detector is None:
         warped_after = working_after
         valid = np.ones(working_before.shape[:2], dtype=bool)
         comparison_after = warped_after
@@ -45,59 +90,45 @@ def analyze(
         # with Before pixels so warp padding cannot affect blur or morphology.
         comparison_after = np.where(valid[..., None], warped_after, working_before)
 
-    if variant == Variant.ROBUST:
-        mask, scores = compare_robust(working_before, comparison_after, valid, params)
-    else:
-        mask, scores = _compare_brightness(working_before, comparison_after, params)
-    mask[~valid] = 0
-    mask, regions = extract_regions(mask, scores, params)
-    regions = classify_directions(regions, working_before, warped_after, valid, params)
+    return _PreparedPair(working_before, warped_after, comparison_after, valid, registration,
+                         low_confidence, scale)
 
+
+def _prediction(mask, scores, valid, params):
+    mask[~valid] = 0
+    return extract_regions(mask, scores, params)
+
+
+def _suppress_regions(mask, regions, boxes, params):
+    kept = []
     suppressed = []
-    if variant == Variant.ROBUST and transient_detector is not None:
-        boxes = transient_detector.detect(working_before) + transient_detector.detect(warped_after)
-        kept = []
-        for region in regions:
-            x, y, w, h = region.bbox
-            best_count, best_box = 0, None
-            for box in boxes:
-                bx, by, bw, bh = box.bbox
-                left, top = max(x, bx), max(y, by)
-                right, bottom = min(x + w, bx + bw), min(y + h, by + bh)
-                count = int(region.mask[top-y:bottom-y, left-x:right-x].sum()) if right > left and bottom > top else 0
+    for region in regions:
+        x, y, w, h = region.bbox
+        best_count, best_box = 0, None
+        for box in boxes:
+            bx, by, bw, bh = box.bbox
+            left, top = max(x, bx), max(y, by)
+            right, bottom = min(x + w, bx + bw), min(y + h, by + bh)
+            if right > left and bottom > top:
+                count = int(region.mask[top - y:bottom - y, left - x:right - x].sum())
                 if count > best_count:
                     best_count, best_box = count, box
-            if best_box is not None and best_count / region.area >= params.suppress_overlap:
-                suppressed.append(SuppressedRegion(region, best_box.kind))
-                mask[y:y+h, x:x+w][region.mask] = False
-            else:
-                kept.append(region)
-        regions = kept
-
-    return Analysis(
-        variant=variant,
-        detector=detector if registration is not None else None,
-        before=working_before,
-        warped_after=warped_after,
-        mask=mask,
-        valid=valid,
-        regions=regions,
-        suppressed=suppressed,
-        registration=registration,
-        low_confidence=low_confidence,
-        scale=scale,
-        runtime_s=perf_counter() - start,
-        params=params,
-    )
+        if best_box is not None and best_count / region.area >= params.suppress_overlap:
+            suppressed.append(SuppressedRegion(region, best_box.kind))
+            mask[y:y + h, x:x + w][region.mask] = False
+        else:
+            kept.append(region)
+    return kept, suppressed
 
 
-def _compare_brightness(
-    before: np.ndarray, after: np.ndarray, params: Params
-) -> tuple[np.ndarray, np.ndarray]:
-    blur_size = (params.blur_ksize, params.blur_ksize)
+def _brightness_difference(before, after, blur_ksize):
+    blur_size = (blur_ksize, blur_ksize)
     gray_before = cv2.GaussianBlur(cv2.cvtColor(before, cv2.COLOR_BGR2GRAY), blur_size, 0)
     gray_after = cv2.GaussianBlur(cv2.cvtColor(after, cv2.COLOR_BGR2GRAY), blur_size, 0)
-    difference = cv2.absdiff(gray_before, gray_after)
+    return cv2.absdiff(gray_before, gray_after)
+
+
+def _threshold_brightness(difference, params):
     mask = (difference > params.diff_threshold).astype(np.uint8)
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (params.morph_ksize, params.morph_ksize))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
