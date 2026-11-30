@@ -68,11 +68,13 @@ def load_params(variant: Variant, path: str | Path = "params/tuned.json") -> Par
     return Params.from_dict(tuned.get(variant, {}))
 
 
-def tuning_metadata(params: dict[Variant, Params]) -> dict:
-    """Read provenance only when the tuning file describes the supplied Params."""
+def tuning_metadata(params: dict[Variant, Params]) -> dict[Variant, dict | None]:
+    """Return provenance per matching variant, with None for a default set."""
     tuned = _read_tuned_params(TUNED_PARAMS_PATH)
-    if all(Params.from_dict(tuned.get(variant, {})) == value for variant, value in params.items()):
-        return tuned.get("_meta", {})
-    return {}
+    return {
+        variant: tuned.get("_meta", {}) if variant in tuned else None
+        for variant, value in params.items()
+        if Params.from_dict(tuned.get(variant, {})) == value
+    }
 
 

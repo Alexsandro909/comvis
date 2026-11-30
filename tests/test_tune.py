@@ -3,12 +3,63 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from dataclasses import replace
 
 import cv2
 import numpy as np
 import pytest
 
-from streetchange import FeatureDetector, Variant, analyze, load_params
+from streetchange import FeatureDetector, Params, TransientBox, TransientKind, Variant, analyze, load_params, score
+from tests.synth import paste_square, textured_scene, warp
+
+
+@pytest.mark.parametrize("variant", list(Variant))
+def test_cached_tuning_predictions_and_f1_match_analysis(variant):
+    from scripts.tune import _candidate_predictions
+    from streetchange.analysis import _prepare_pair
+
+    class FixedDetector:
+        def detect(self, image):
+            return [TransientBox((370, 85, 90, 100), TransientKind.PERSON)]
+
+    before = textured_scene()
+    after = paste_square(before, 230, 180, 60)
+    after = paste_square(after, 385, 105, 60)
+    after = warp(after, np.array([[1., 0., 18.], [0., 1., -12.], [0., 0., 1.]]))
+    gt = np.zeros(before.shape[:2], bool)
+    gt[180:240, 230:290] = True
+    annotated = np.ones_like(gt)
+    annotated[:190, :] = False
+    defaults = Params(working_long_side=640)
+    if variant == Variant.ROBUST:
+        candidates = [
+            replace(defaults, robust_gradient_floor=0.12, min_region_area=45),
+            replace(defaults, morph_ksize=5, robust_chroma_floor=12, min_region_area=180),
+        ]
+    else:
+        candidates = [
+            replace(defaults, diff_threshold=45, blur_ksize=1, min_region_area=45),
+            replace(defaults, morph_ksize=5, min_region_area=180),
+        ]
+    feature = FeatureDetector.SIFT
+    prepared = _prepare_pair(before, after, None if variant == Variant.BASELINE else feature, defaults)
+    transient = FixedDetector()
+    boxes = transient.detect(prepared.before) + transient.detect(prepared.warped_after) if variant == Variant.ROBUST else ()
+    predictions = _candidate_predictions(candidates, variant, prepared, gt, annotated, boxes)
+    for params, (mask, f1) in zip(candidates, predictions, strict=True):
+        result = analyze(before, after, variant=variant, detector=feature, params=params,
+                         transient_detector=transient)
+        assert result.mask.any()
+        if variant == Variant.ROBUST and params == candidates[0]:
+            assert result.suppressed
+        np.testing.assert_array_equal(mask, result.mask)
+        assert f1 == score(result, gt, annotated).f1
+
+
+def test_robust_tuning_uses_two_votes_for_every_candidate():
+    from scripts.tune import _grids
+
+    assert {p.robust_min_votes for p in _grids(Params())[Variant.ROBUST]} == {2}
 
 
 @pytest.mark.parametrize("filter_dataset", [False, True])

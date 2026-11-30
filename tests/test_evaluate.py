@@ -125,9 +125,9 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
     page = SCRIPT.parents[1] / "app" / "pages" / "evaluate.py"
     app = AppTest.from_file(str(page)).run(timeout=15)
     assert not app.exception
-    assert "Tuned on synthetic (dev split), created 2026-01-02." in [
-        caption.value for caption in app.caption
-    ]
+    captions = {caption.value for caption in app.caption}
+    assert "Baseline: tuned on synthetic (dev split), created 2026-01-02." in captions
+    assert {"Plain: defaults.", "Robust: defaults."} <= captions
     assert tuned_id in app.dataframe[0].value["Params ID"].values
 
 

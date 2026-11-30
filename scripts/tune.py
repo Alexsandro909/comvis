@@ -31,20 +31,20 @@ def _grids(defaults):
         replace(defaults, diff_threshold=t, blur_ksize=b, morph_ksize=m, min_region_area=a)
         for t, b, m, a in product((25, 45, 65), (5, 1), (3, 5), (100, 350))
     ]
-    # Sweep cue floors and vote together, and try stronger region cleanup for
-    # each floor profile with the usual two votes.
+    # Sweep cue floors and region cleanup with a fixed two-of-three majority.
     robust = [
         replace(
             defaults, robust_gradient_floor=g, robust_chroma_floor=c, robust_census_floor=t,
-            robust_min_votes=v, morph_ksize=m, min_region_area=a,
+            robust_min_votes=2, morph_ksize=m, min_region_area=a,
         )
         for g, c, t in [(0.25, 6.0, 1), (0.12, 3.0, 0), (0.5, 12.0, 2)]
-        for v, m, a in [(2, 3, 100), (1, 3, 100), (3, 3, 100), (2, 5, 100), (2, 3, 350)]
+        for m, a in [(3, 100), (5, 100), (3, 350)]
     ]
     return {Variant.BASELINE: brightness, Variant.PLAIN: brightness, Variant.ROBUST: robust}
 
 
-def _accumulate(totals, candidates, variant, prepared, gt, annotated, boxes=()):
+def _candidate_predictions(candidates, variant, prepared, gt, annotated, boxes=()):
+    """Yield each scored mask while reusing work shared by the grid."""
     valid = annotated & prepared.valid
     if variant == Variant.ROBUST:
         cues = _prepare_cues(prepared.before, prepared.comparison_after, prepared.valid, candidates[0])
@@ -53,7 +53,7 @@ def _accumulate(totals, candidates, variant, prepared, gt, annotated, boxes=()):
             size: _brightness_difference(prepared.before, prepared.comparison_after, size)
             for size in {p.blur_ksize for p in candidates}
         }
-    for i, params in enumerate(candidates):
+    for params in candidates:
         if variant == Variant.ROBUST:
             mask, scores = _vote_and_clean(cues, params)
         else:
@@ -61,7 +61,13 @@ def _accumulate(totals, candidates, variant, prepared, gt, annotated, boxes=()):
         prediction, regions = _prediction(mask, scores, prepared.valid, params)
         if boxes:
             _suppress_regions(prediction, regions, boxes, params)
-        totals[i] += _pixel_scores(prediction, gt, valid)[2]
+        yield prediction, _pixel_scores(prediction, gt, valid)[2]
+
+
+def _accumulate(totals, candidates, variant, prepared, gt, annotated, boxes=()):
+    predictions = _candidate_predictions(candidates, variant, prepared, gt, annotated, boxes)
+    for i, (_, f1) in enumerate(predictions):
+        totals[i] += f1
 
 
 def _pair_scores(pair_id, *, dataset, defaults, grids):
