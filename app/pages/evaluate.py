@@ -67,6 +67,16 @@ def show_photometric(path, run):
 
 st.title("Evaluate")
 root = results_dir()
+vehicle_report = root / "detector" / "vehicle.json"
+if vehicle_report.is_file():
+    vehicle = json.loads(vehicle_report.read_text(encoding="utf-8"))
+    st.subheader("Vehicle detector")
+    precision, recall = st.columns(2)
+    precision.metric("Precision", f"{vehicle['precision']:.1%}")
+    recall.metric("Recall", f"{vehicle['recall']:.1%}")
+    st.caption(f"PSCD {vehicle['split']} split at IoU ≥ 0.5. "
+               f"{vehicle['n_positive']:,} annotated vehicle instances.")
+
 selected_run = None
 saved_runs = {
     label: directory
