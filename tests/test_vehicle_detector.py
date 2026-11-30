@@ -1,0 +1,69 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import cv2
+import numpy as np
+from PIL import Image
+
+from streetchange import TransientKind, default_transient_detector
+
+
+def test_train_vehicle_detector_round_trip(tmp_path):
+    data = tmp_path / "data"
+    prepared = data / "prepared" / "pscd"
+    raw = data / "raw" / "PSCD"
+    models = tmp_path / "models"
+    results = tmp_path / "results"
+    split = {"00000_000": "train", "00001_000": "dev", "00002_000": "test"}
+    crops = prepared / "vehicles" / "train"
+    crops.mkdir(parents=True)
+    (prepared / "split.json").write_text(json.dumps(split))
+    pattern = np.full((64, 80, 3), 45, np.uint8)
+    cv2.rectangle(pattern, (2, 14), (77, 50), (225, 225, 225), -1)
+    cv2.rectangle(pattern, (17, 3), (61, 29), (225, 225, 225), -1)
+    for x in (18, 62):
+        cv2.circle(pattern, (x, 49), 10, (20, 20, 20), -1)
+    for index in range(3):
+        cv2.imwrite(str(crops / f"00000_000_before_{index + 1}.png"), pattern + index)
+    classes = [{"name": "ignore"}, {"name": "moving-object--vehicle"}]
+    raw.mkdir(parents=True)
+    (raw / "labels_vista2PSCD_66to11.json").write_text(json.dumps({"labels_vista2PSCD": classes}))
+
+    target = np.full((128, 160, 3), 45, np.uint8)
+    target[32:96, 40:120] = pattern
+    for index in range(2):
+        pair = prepared / "pairs" / f"{index:05}_000"
+        pair.mkdir(parents=True)
+        (pair / "meta.json").write_text(json.dumps({"panorama_id": f"{index:05}", "heading_deg": 0}))
+        for image_name, time in (("before", "t0"), ("after", "t1")):
+            view = target if index and time == "t0" else np.full_like(target, 45)
+            cv2.imwrite(str(pair / f"{image_name}.png"), view)
+            # A centered instance covers ~80x64 pixels under the 90-degree projection.
+            labels = np.zeros((256, 512), np.uint8)
+            if index and time == "t0":
+                labels[97:159, 218:294] = 1
+            for layer in ("label", "label_instance"):
+                folder = raw / f"{layer}_{time}"
+                folder.mkdir(exist_ok=True)
+                Image.fromarray(labels).save(folder / f"{index:05}.png")
+
+    assert not any(box.kind == TransientKind.VEHICLE for box in default_transient_detector(models).detect(target))
+    env = {
+        **os.environ, "STREETCHANGE_DATA": str(data),
+        "STREETCHANGE_MODELS": str(models), "STREETCHANGE_RESULTS": str(results),
+    }
+    script = Path(__file__).resolve().parents[1] / "scripts" / "train_vehicle_detector.py"
+    subprocess.run([sys.executable, str(script), "--raw-root", str(raw)], env=env, check=True)
+
+    assert (models / "vehicle_hog_svm.joblib").is_file()
+    boxes = [box.bbox for box in default_transient_detector(models).detect(target)
+             if box.kind == TransientKind.VEHICLE]
+    assert any(abs(x - 40) <= 8 and abs(y - 32) <= 8 and (w, h) == (80, 64)
+               for x, y, w, h in boxes)
+    report = json.loads((results / "detector" / "vehicle.json").read_text())
+    assert report["split"] == "dev"
+    assert report["n_positive"] == 1
+    assert report["recall"] == 1.0

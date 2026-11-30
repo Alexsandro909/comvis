@@ -1,8 +1,13 @@
 """Classical Transient Object detection."""
 
-import cv2
+from pathlib import Path
 
+import cv2
+import joblib
+
+from . import paths
 from .types import TransientBox, TransientKind
+from ._vehicle import MODEL_FILENAME, VehicleDetector
 
 
 class _PeopleDetector:
@@ -33,6 +38,19 @@ class _PeopleDetector:
                 for i in indices.flatten()]
 
 
+class _CombinedDetector:
+    def __init__(self, people, vehicles):
+        self.people = people
+        self.vehicles = vehicles
+
+    def detect(self, image):
+        return self.people.detect(image) + self.vehicles.detect(image)
+
+
 def default_transient_detector(models_dir=None):
-    """Return the built-in HOG people detector; vehicle support follows in #9."""
-    return _PeopleDetector()
+    """Return HOG people detection plus vehicle detection if a local model exists."""
+    people = _PeopleDetector()
+    path = (paths.models_dir() if models_dir is None else Path(models_dir)) / MODEL_FILENAME
+    if path.is_file():
+        return _CombinedDetector(people, VehicleDetector(joblib.load(path)))
+    return people
