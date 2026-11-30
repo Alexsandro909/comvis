@@ -65,6 +65,34 @@ def _show_dataset_scores(result, pair):
     elif pair.dataset == "pscd":
         st.caption("PSCD ground truth treats vehicle and person labels as unchanged.")
 
+def _original_aligned_after(after, before_shape, result):
+    height, width = before_shape[:2]
+    registration = result.registration
+    if registration is None or registration.inlier_count == 0:
+        if after.shape[:2] == (height, width):
+            return after
+        return cv2.resize(after, (width, height))
+
+    working_height, working_width = result.before.shape[:2]
+    after_height, after_width = after.shape[:2]
+    before_x, before_y = width / working_width, height / working_height
+    after_x, after_y = working_width / after_width, working_height / after_height
+
+    # OpenCV resize maps pixel centers between the original and working grids.
+    after_to_working = np.array([
+        [after_x, 0, (after_x - 1) / 2],
+        [0, after_y, (after_y - 1) / 2],
+        [0, 0, 1],
+    ])
+    working_to_before = np.array([
+        [before_x, 0, (before_x - 1) / 2],
+        [0, before_y, (before_y - 1) / 2],
+        [0, 0, 1],
+    ])
+    homography = working_to_before @ registration.homography @ after_to_working
+    return cv2.warpPerspective(after, homography, (width, height))
+
+
 st.title("Inspect")
 before, after, dataset_pair = _select_image_pair()
 
@@ -84,6 +112,8 @@ if variant == Variant.ROBUST and not (models_dir() / MODEL_FILENAME).is_file():
 result = analyze(before, after, variant=variant, detector=detector,
                  transient_detector=default_transient_detector() if variant == Variant.ROBUST else None)
 
+aligned_after = _original_aligned_after(after, before.shape, result)
+
 # Registration results
 if result.low_confidence:
     st.warning("Low Confidence: Registration is weak. Review the alignment and Change Regions.")
@@ -94,8 +124,8 @@ if result.registration is not None:
     ratio_column.metric("Inlier ratio", f"{quality.inlier_ratio:.1%}")
     overlap_column.metric("Overlap", f"{quality.overlap:.1%}")
     before_view, after_view = st.columns(2)
-    before_view.image(result.before, channels="BGR", caption="Before", width="stretch")
-    after_view.image(result.warped_after, channels="BGR", caption="Warped After", width="stretch")
+    before_view.image(before, channels="BGR", caption="Before", width="stretch")
+    after_view.image(aligned_after, channels="BGR", caption="Warped After", width="stretch")
 st.caption(f"Analysis runtime {result.runtime_s:.3f} s")
 
 overlay = before.copy()
@@ -143,14 +173,11 @@ st.subheader("Change Regions")
 if rows:
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     for rank, region in enumerate(result.regions, start=1):
-        x, y, w, h = region.bbox
-        height, width = result.before.shape[:2]
-        left, top = max(0, x), max(0, y)
-        right, bottom = min(width, x + w), min(height, y + h)
+        x, y, w, h = map_bbox(region.bbox, result.scale, original_size=(width, height))
         st.markdown(f"**{rank}. {region.direction.value.title()}**")
         before_crop, after_crop = st.columns(2)
-        before_crop.image(result.before[top:bottom, left:right], channels="BGR", caption="Before", width="stretch")
-        after_crop.image(result.warped_after[top:bottom, left:right], channels="BGR", caption="Warped After", width="stretch")
+        before_crop.image(before[y:y + h, x:x + w], channels="BGR", caption="Before", width="stretch")
+        after_crop.image(aligned_after[y:y + h, x:x + w], channels="BGR", caption="Warped After", width="stretch")
 else:
     st.info("No Change Regions found.")
 

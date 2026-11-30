@@ -22,9 +22,10 @@ def sample_pairs(candidates, *, sample_size=20, seed=0):
     return result
 
 
-def evaluate_view(image, pair_id, *, magnitudes=MAGNITUDES):
+def evaluate_view(image, pair_id, *, params=None, magnitudes=MAGNITUDES):
     """Perturb at Analysis working resolution, so both homographies share coordinates."""
-    params = load_params(Variant.PLAIN)
+    if params is None:
+        params = load_params(Variant.PLAIN)
     height, width = image.shape[:2]
     ratio = params.working_long_side / max(height, width)
     size = (max(1, round(width * ratio)), max(1, round(height * ratio)))

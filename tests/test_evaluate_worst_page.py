@@ -54,33 +54,23 @@ def test_evaluate_browses_saved_worst_image_pairs_for_selected_run(tmp_path, mon
 def test_evaluate_shows_dev_vehicle_reliability_beside_robust_test_suppression(tmp_path, monkeypatch):
     results = tmp_path / "results"
     monkeypatch.setenv("STREETCHANGE_RESULTS", str(results))
-    models = tmp_path / "models"
-    monkeypatch.setenv("STREETCHANGE_MODELS", str(models))
     page = Path(__file__).resolve().parents[1] / "app" / "pages" / "evaluate.py"
     app = AppTest.from_file(str(page)).run()
-    assert any("No vehicle detector trained yet" in item.value for item in app.info)
-
-    models.mkdir()
-    (models / "vehicle_hog_svm.joblib").touch()
-    app.run()
-    assert not app.exception
-    assert any(
-        item.value == "No vehicle detector scores saved yet. "
-        "Run `uv run python scripts/train_vehicle_detector.py` to save dev scores."
-        for item in app.info
-    )
-    assert all("No vehicle detector trained yet" not in item.value for item in app.info)
+    assert not app.metric
 
     detector = results / "detector"
     detector.mkdir(parents=True)
     scope = "Matched against changed-vehicle annotations. Measured precision is a lower bound."
-    (detector / "vehicle.json").write_text(json.dumps({
+    report = {
         "split": "dev", "precision": 0.0223398, "recall": 0.01187129, "n_positive": 6402,
         "n_negative": 144, "n_views": 600, "n_photos": 1200, "iou_threshold": 0.5, "scope": scope,
-    }))
+    }
+    report_path = detector / "vehicle.json"
     evaluation = results / "eval"
     evaluation.mkdir()
-    (evaluation / "run.json").write_text('{"created": "current"}')
+    manifest = evaluation / "run.json"
+    sha = "a" * 64
+    manifest.write_text(json.dumps({"created": "current", "vehicle_model": {"loaded": True, "sha256": sha}}))
     (evaluation / "summary.csv").write_text(
         "dataset,variant,detector,precision,recall,f1,iou,hit_rate,false_alarms_per_pair,"
         "mean_runtime_s,low_confidence_rate,n_pairs,params_id\n"
@@ -90,6 +80,20 @@ def test_evaluate_shows_dev_vehicle_reliability_beside_robust_test_suppression(t
         "dataset,variant,detector,n_suppressed\n"
         "pscd,robust,sift,0\npscd,robust,sift,3\npscd,plain,sift,0\n"
     )
+    for model, report_sha, message in [
+        ({"loaded": False, "sha256": None}, sha, "people-only"),
+        ({"loaded": True, "sha256": sha}, None, "unknown model"),
+        ({"loaded": True, "sha256": sha}, "b" * 64, "different model"),
+    ]:
+        manifest.write_text(json.dumps({"created": "current", "vehicle_model": model}))
+        report_path.write_text(json.dumps(report if report_sha is None else {**report, "model_sha256": report_sha}))
+        app.run()
+        assert not app.exception
+        assert not app.metric
+        assert any(message in item.value for item in app.info)
+        assert app.dataframe[-1].value["Mean Suppressed Regions per Image Pair"].tolist() == [1.5]
+
+    report_path.write_text(json.dumps({**report, "model_sha256": sha}))
     app.run()
     assert not app.exception
     metrics = {item.label: item.value for item in app.metric}
