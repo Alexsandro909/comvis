@@ -351,7 +351,7 @@ def main():
         for dataset, pair_id in sample:
             print(f"Geometric experiment: {dataset}/{pair_id}", flush=True)
             pair = load_pair(dataset, pair_id)
-            geometric_rows.extend(evaluate_view(pair.before, f"{dataset}/{pair_id}"))
+            geometric_rows.extend(evaluate_view(pair.before, f"{dataset}/{pair_id}", params=params[Variant.PLAIN]))
         if not sample:
             print("No dev Image Pairs available for the geometric experiment", flush=True)
 
