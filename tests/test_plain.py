@@ -30,19 +30,29 @@ def test_plain_localizes_a_square_after_registration(detector):
 @pytest.mark.parametrize("detector", list(FeatureDetector))
 def test_plain_excludes_warp_borders_on_an_unchanged_pair(detector):
     before = textured_scene()
-    after = warp(before, np.array([[1.0, 0, 38], [0, 1.0, -24], [0, 0, 1.0]]))
-    params = Params(working_long_side=640, border_erode_px=4)
+    before[:, :90] = 240
+    after = warp(before, np.array([[1.0, 0, 38.25], [0, 1.0, -24.25], [0, 0, 1.0]]))
+    params = Params(working_long_side=640, blur_ksize=25)
 
     baseline = analyze(before, after, variant=Variant.BASELINE, params=params)
     plain = analyze(before, after, variant=Variant.PLAIN, detector=detector, params=params)
 
     assert baseline.regions
     assert not plain.low_confidence
-    assert not plain.valid[:, :40].any()
+    assert not plain.valid[:, :39].any()
     assert not plain.valid[-26:].any()
     assert plain.valid[8:450, 44:-8].all()
     assert plain.regions == []
     assert not plain.mask.any()
+
+    # With no extra erosion, pixels blended with padding must still be invalid.
+    untrimmed = analyze(before, after, variant=Variant.PLAIN, detector=detector,
+                        params=Params(working_long_side=640, border_erode_px=0))
+    margin = np.s_[30:430, :80]
+    brightness = untrimmed.warped_after[margin][..., 0]
+    partially_covered = (brightness > 0) & (brightness < 240)
+    assert partially_covered.any()
+    assert not untrimmed.valid[margin][partially_covered].any()
 
 
 @pytest.mark.parametrize("detector", list(FeatureDetector))

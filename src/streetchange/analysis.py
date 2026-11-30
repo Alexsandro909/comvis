@@ -36,12 +36,16 @@ def analyze(
     if variant == Variant.BASELINE:
         warped_after = working_after
         valid = np.ones(working_before.shape[:2], dtype=bool)
+        comparison_after = warped_after
     else:
         warped_after, valid, registration, low_confidence = register(
             working_before, working_after, detector, params
         )
+        # Fill outside the valid region (coverage eroded by border_erode_px)
+        # with Before pixels so warp padding cannot affect blur or morphology.
+        comparison_after = np.where(valid[..., None], warped_after, working_before)
 
-    mask, scores = _compare_brightness(working_before, warped_after, params)
+    mask, scores = _compare_brightness(working_before, comparison_after, params)
     mask[~valid] = 0
     mask, regions = extract_regions(mask, scores, params)
 
