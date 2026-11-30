@@ -36,9 +36,11 @@ def photometric(image: np.ndarray, kind: str, strength: float, seed: int = 0) ->
     cv2.fillPoly(mask, [points], 1)
     sigma = max(1, min(height, width) * 0.04)
     mask = cv2.GaussianBlur(mask, (0, 0), sigma)
-    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    hsv[:, :, 2] = (hsv[:, :, 2].astype(np.float32) * (1 - 0.6 * strength * mask)).astype(np.uint8)
-    return cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+    affected = mask > 0
+    after = image.copy()
+    factor = 1 - 0.6 * strength * mask[affected, None]
+    after[affected] = np.rint(image[affected].astype(np.float32) * factor).astype(image.dtype)
+    return after
 
 
 def geometric(image, kind, magnitude, seed=0):
