@@ -118,3 +118,64 @@ else:
             fig = px.line(means, x="magnitude", y=metric, color="detector", markers=True,
                           labels={"magnitude": "Magnitude", metric: label, "detector": "Feature detector"})
             st.plotly_chart(fig, width="stretch")
+
+
+WORST_IMAGES = {
+    "before": "Before",
+    "after": "After",
+    "gt": "Ground truth",
+    "prediction": "Prediction",
+    "suppressed": "Suppressed Regions",
+}
+
+
+def _saved_worst_examples(directory, created):
+    datasets = {}
+    if not created:
+        return datasets
+    for info_path in sorted(directory.glob("*/*/*/info.json")):
+        folder = info_path.parent
+        if not all((folder / f"{name}.png").is_file() for name in WORST_IMAGES):
+            continue
+        try:
+            info = json.loads(info_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if info.get("created") == created:
+            dataset, combination, _ = folder.relative_to(directory).parts
+            datasets.setdefault(dataset, {}).setdefault(combination, []).append((info, folder))
+    return datasets
+
+
+def _combination_label(combination):
+    variant, detector = combination.rsplit("-", 1)
+    return f"{variant.capitalize()} / {detector.upper() if detector != 'none' else 'None'}"
+
+
+def _show_worst_examples(datasets):
+    st.subheader("Worst-case Image Pairs")
+    if not datasets:
+        st.info("No saved worst-case Image Pairs. Run `uv run python scripts/evaluate.py`.")
+        return
+    dataset = st.selectbox("Worst-case dataset", list(datasets),
+                           format_func=lambda name: DATASET_NAMES.get(name, name))
+    groups = datasets[dataset]
+    combination = st.selectbox("Pipeline Variant and feature detector", list(groups),
+                               format_func=_combination_label)
+    examples = sorted(groups[combination], key=lambda example: example[0]["rank"])
+    index = st.selectbox("Worst-case rank", range(len(examples)),
+                         format_func=lambda i: f"{examples[i][0]['rank']}. {examples[i][0]['pair_id']}")
+    info, folder = examples[index]
+    for column, key in zip(st.columns(4), ("precision", "recall", "f1", "iou")):
+        column.metric(LABELS[key], f"{info[key]:.3f}")
+    if info.get("low_confidence"):
+        st.warning("Low Confidence in Registration for this Image Pair.")
+    for keys in (("before", "after"), ("gt", "prediction", "suppressed")):
+        for column, key in zip(st.columns(len(keys)), keys):
+            column.image(str(folder / f"{key}.png"), caption=WORST_IMAGES[key], width="stretch")
+    reasons = ", ".join(sorted(set(info.get("suppressed_reasons", []))))
+    st.caption(f"Suppressed Regions: {info['n_suppressed']}" + (f" ({reasons})" if reasons else ""))
+
+
+worst_directory = root / ("worst-partial" if selected_run == "eval-partial" else "worst")
+_show_worst_examples(_saved_worst_examples(worst_directory, run.get("created") if selected_run else None))

@@ -1,0 +1,51 @@
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from streamlit.testing.v1 import AppTest
+
+
+def test_evaluate_browses_saved_worst_image_pairs_for_selected_run(tmp_path, monkeypatch):
+    results = tmp_path / "results"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("STREETCHANGE_RESULTS", str(results))
+    page = Path(__file__).resolve().parents[1] / "app" / "pages" / "evaluate.py"
+    app = AppTest.from_file(str(page)).run()
+    assert any("No saved worst-case Image Pairs" in item.value for item in app.info)
+
+    evaluation = results / "eval-partial"
+    evaluation.mkdir(parents=True)
+    (evaluation / "run.json").write_text('{"created": "current", "limit": 2}')
+    (evaluation / "summary.csv").write_text(
+        "dataset,variant,detector,precision,recall,f1,iou,hit_rate,false_alarms_per_pair,"
+        "mean_runtime_s,low_confidence_rate,n_pairs,params_id\n"
+        "pscd,robust,orb,0.5,0.5,0.5,0.33,0.5,0,0.2,0,2,abcd\n"
+    )
+    worst = results / "worst-partial" / "pscd" / "robust-orb"
+    for rank, pair_id, created in [(1, "miss", "current"), (2, "extra", "current"), (3, "old", "previous")]:
+        folder = worst / f"{rank}_{pair_id}"
+        folder.mkdir(parents=True)
+        for name in ("before", "after", "gt", "prediction", "suppressed"):
+            assert cv2.imwrite(str(folder / f"{name}.png"), np.zeros((16, 16, 3), dtype=np.uint8))
+        (folder / "info.json").write_text(json.dumps({
+            "rank": rank, "pair_id": pair_id, "created": created, "precision": 0.5,
+            "recall": 0.25, "f1": 0.333, "iou": 0.2, "n_suppressed": 1,
+            "suppressed_reasons": ["vehicle"],
+        }))
+
+    app.run()
+    assert not app.exception
+    widgets = {item.label: item for item in app.selectbox}
+    assert widgets["Worst-case dataset"].options == ["PSCD"]
+    assert widgets["Pipeline Variant and feature detector"].options == ["Robust / ORB"]
+    ranking = widgets["Worst-case rank"]
+    assert ranking.options == ["1. miss", "2. extra"]
+    ranking.select_index(1).run()
+    assert not app.exception
+    assert any(item.label == "F1" and item.value == "0.333" for item in app.metric)
+    assert [image.proto.imgs[0].caption for image in app.get("image")] == [
+        "Before", "After", "Ground truth", "Prediction", "Suppressed Regions",
+    ]
+    assert any("Suppressed Regions" in item.value and "vehicle" in item.value for item in app.caption)
