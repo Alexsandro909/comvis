@@ -15,10 +15,11 @@ from tempfile import TemporaryDirectory
 import cv2
 import numpy as np
 
-from streetchange import FeatureDetector, Params, Variant
+from streetchange import FeatureDetector, Params, Variant, default_transient_detector
 from streetchange._robust import _prepare_cues, _vote_and_clean
 from streetchange.analysis import (
     _brightness_difference, _prediction, _prepare_pair, _threshold_brightness,
+    _suppress_regions,
 )
 from streetchange.datasets import available_datasets, list_pairs, load_pair
 from streetchange.scoring import _pixel_scores
@@ -43,7 +44,7 @@ def _grids(defaults):
     return {Variant.BASELINE: brightness, Variant.PLAIN: brightness, Variant.ROBUST: robust}
 
 
-def _accumulate(totals, candidates, variant, prepared, gt, annotated):
+def _accumulate(totals, candidates, variant, prepared, gt, annotated, boxes=()):
     valid = annotated & prepared.valid
     if variant == Variant.ROBUST:
         cues = _prepare_cues(prepared.before, prepared.comparison_after, prepared.valid, candidates[0])
@@ -57,7 +58,9 @@ def _accumulate(totals, candidates, variant, prepared, gt, annotated):
             mask, scores = _vote_and_clean(cues, params)
         else:
             mask, scores = _threshold_brightness(differences[params.blur_ksize], params)
-        prediction, _ = _prediction(mask, scores, prepared.valid, params)
+        prediction, regions = _prediction(mask, scores, prepared.valid, params)
+        if boxes:
+            _suppress_regions(prediction, regions, boxes, params)
         totals[i] += _pixel_scores(prediction, gt, valid)[2]
 
 
@@ -72,10 +75,14 @@ def _pair_scores(pair_id, *, dataset, defaults, grids):
     )
     _accumulate(totals[Variant.BASELINE], grids[Variant.BASELINE], Variant.BASELINE,
                 baseline, gt, annotated)
+    transient_detector = default_transient_detector()
+    before_boxes = transient_detector.detect(baseline.before)
     for detector in FeatureDetector:
         prepared = _prepare_pair(pair.before, pair.after, detector, defaults)
-        for variant in (Variant.PLAIN, Variant.ROBUST):
-            _accumulate(totals[variant], grids[variant], variant, prepared, gt, annotated)
+        _accumulate(totals[Variant.PLAIN], grids[Variant.PLAIN], Variant.PLAIN, prepared, gt, annotated)
+        boxes = before_boxes + transient_detector.detect(prepared.warped_after)
+        _accumulate(totals[Variant.ROBUST], grids[Variant.ROBUST], Variant.ROBUST,
+                    prepared, gt, annotated, boxes)
     return totals
 
 
@@ -124,6 +131,7 @@ def main():
         "created": datetime.now(timezone.utc).isoformat(),
         "seed": args.seed,
         "sample_size": {dataset: len(ids) for dataset, ids in samples.items()},
+        "transient_suppression": True,
         "dev_f1": scores,
     }}
     for variant, candidates in grids.items():

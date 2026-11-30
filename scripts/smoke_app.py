@@ -1,14 +1,16 @@
 """Run Inspect and Evaluate headlessly from the Streamlit entry point."""
 
+from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import cv2
 from PIL import Image, ImageDraw
 from streamlit.testing.v1 import AppTest
 
-from streetchange import FeatureDetector, Variant
+from streetchange import FeatureDetector, SuppressedRegion, TransientKind, Variant, analyze
 
 
 def _check_page(app: AppTest, title: str) -> None:
@@ -52,6 +54,27 @@ def main() -> None:
     rows = sum(len(table.value) for table in app.dataframe)
     if images != 4 or rows != 1:
         raise RuntimeError(f"Inspect rendered {images} images and {rows} Change Regions.")
+
+    def analyze_right_edge(before, after, **kwargs):
+        result = analyze(before, after, **kwargs)
+        region = result.regions.pop()
+        width = result.before.shape[1]
+        _, y, w, h = region.bbox
+        region = replace(region, bbox=(width - w, y, w, h))
+        result.suppressed.append(SuppressedRegion(region, TransientKind.PERSON))
+        result.mask[:] = False
+        return result
+
+    with patch("streetchange.analyze", analyze_right_edge), patch("cv2.putText", wraps=cv2.putText) as put_text:
+        app.toggle[0].set_value(True).run()
+        _check_page(app, "Inspect")
+        labels = [call.args for call in put_text.call_args_list if call.args[1] == "suppressed: person"]
+        if len(labels) != 1:
+            raise RuntimeError("Inspect did not label the Suppressed Region.")
+        overlay, label, (x, y), font, scale, _, thickness, *_ = labels[0]
+        (text_width, text_height), baseline = cv2.getTextSize(label, font, scale, thickness)
+        if not (0 <= x <= overlay.shape[1] - text_width and text_height <= y < overlay.shape[0] - baseline):
+            raise RuntimeError("Inspect label extends beyond the overlay.")
 
     with TemporaryDirectory() as results, patch.dict("os.environ", {"STREETCHANGE_RESULTS": results}):
         app.switch_page("pages/evaluate.py").run()

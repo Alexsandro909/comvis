@@ -63,7 +63,6 @@ def _pair_row(pair, analysis):
         "inlier_ratio": registration.inlier_ratio if registration else None,
         "overlap": registration.overlap if registration else None,
         "n_regions": len(analysis.regions),
-        # Analysis supplies an empty list until Transient Object suppression is available.
         "n_suppressed": len(analysis.suppressed),
         "params_id": analysis.params.id(),
     }
@@ -120,14 +119,12 @@ def main():
     start = perf_counter()
     created = datetime.now(timezone.utc).isoformat()
     params = {variant: load_params(variant) for variant in Variant}
-    provenance = tuning_metadata(params)
+    tuning = tuning_metadata(params)
     combinations = {
         variant: list(FeatureDetector) if variant != Variant.BASELINE else [FeatureDetector.SIFT]
         for variant in Variant
     }
-    # The detector factory is exported once Transient Object suppression is available.
-    detector_factory = getattr(streetchange, "default_transient_detector", None)
-    transient_detector = detector_factory() if detector_factory else None
+    transient_detector = streetchange.default_transient_detector()
 
     print(f"Evaluating {total} test Image Pairs", flush=True)
     groups = defaultdict(list)
@@ -170,8 +167,8 @@ def main():
             for variant, detectors in combinations.items() if detectors
         },
     }
-    if provenance:
-        manifest["tuning"] = provenance
+    if tuning:
+        manifest["tuning"] = tuning
 
     geometric_rows = []
     sample = []
