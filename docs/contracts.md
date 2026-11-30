@@ -174,6 +174,9 @@ results/eval/per_pair.csv          dataset,pair_id,variant,detector,precision,re
 results/eval/summary.csv           dataset,variant,detector,precision,recall,f1,iou,hit_rate,false_alarms_per_pair,
                                    mean_runtime_s,low_confidence_rate,n_pairs,params_id
 results/synthetic/geometric.csv    detector,kind,magnitude,pair_id,corner_error_px,success,runtime_s
+results/synthetic/geometric.json   provenance sidecar: {"created" (= run.json created), "datasets", "split": "dev", "n_pairs", "magnitudes"}; Evaluate shows a synthetic CSV only with a matching sidecar
+results/synthetic/photometric.json same sidecar pattern for photometric.csv
+results/synthetic-partial/ ...     synthetic output of --limit / --dataset runs
 results/synthetic/photometric.csv  dataset,variant,detector,kind,strength,pair_id,precision,recall,f1,iou
 results/detector/vehicle.json      {"split": "dev", "precision", "recall", "n_positive", "n_negative", ...}
 results/worst/<dataset>/<variant>-<detector>/<rank>_<pair_id>/
