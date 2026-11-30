@@ -1,3 +1,4 @@
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -65,12 +66,14 @@ def test_train_vehicle_detector_round_trip(tmp_path):
     script = Path(__file__).resolve().parents[1] / "scripts" / "train_vehicle_detector.py"
     subprocess.run([sys.executable, str(script), "--raw-root", str(raw)], env=env, check=True)
 
-    assert (models / "vehicle_hog_svm.joblib").is_file()
+    model_path = models / "vehicle_hog_svm.joblib"
+    assert model_path.is_file()
     boxes = [box.bbox for box in default_transient_detector(models).detect(target)
              if box.kind == TransientKind.VEHICLE]
     assert any(abs(x - 40) <= 8 and abs(y - 32) <= 8 and (w, h) == (80, 64)
                for x, y, w, h in boxes)
     report = json.loads((results / "detector" / "vehicle.json").read_text())
+    assert report["model_sha256"] == sha256(model_path.read_bytes()).hexdigest()
     assert report["split"] == "dev"
     assert report["calibration"]["location_blocks"] == [6]
     assert report["calibration"]["threshold"] == report["threshold"]

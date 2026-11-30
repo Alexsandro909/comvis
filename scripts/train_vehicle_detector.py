@@ -2,8 +2,10 @@
 
 import argparse
 from collections import defaultdict
+from hashlib import file_digest
 import json
 from math import ceil
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -253,6 +255,8 @@ def save(model, report, model_path, report_path):
     with TemporaryDirectory(dir=model_path.parent) as tmp:
         temporary = Path(tmp) / model_path.name
         joblib.dump(model, temporary)
+        with temporary.open("rb") as saved_model:
+            report["model_sha256"] = file_digest(saved_model, "sha256").hexdigest()
         temporary.replace(model_path)
     with TemporaryDirectory(dir=report_path.parent) as tmp:
         temporary = Path(tmp) / report_path.name
@@ -262,7 +266,8 @@ def save(model, report, model_path, report_path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--raw-root", type=Path, help="Override the raw PSCD annotation directory")
+    parser.add_argument("--raw-root", type=Path, default=os.environ.get("PSCD_RAW_ROOT"),
+                        help="Override the raw PSCD annotation directory")
     args = parser.parse_args()
 
     started = perf_counter()
