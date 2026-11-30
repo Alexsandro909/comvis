@@ -68,9 +68,12 @@ else:
 
 st.subheader("Photometric Nuisance")
 photometric_path = root / "synthetic" / "photometric.csv"
-if not photometric_path.is_file():
+photometric_manifest = photometric_path.with_suffix(".json")
+if not photometric_path.is_file() or not photometric_manifest.is_file():
     st.info("No saved photometric experiment. Run the full evaluation to generate it.")
 else:
+    provenance = json.loads(photometric_manifest.read_text(encoding="utf-8"))
+    st.caption(f"Test split ? {provenance['n_pairs']} Image Pairs ? created {provenance['created']}")
     curves = pd.read_csv(photometric_path)
     st.caption("Mean F1 across sampled test Image Pairs; the Nuisance is applied to the After.")
     for (dataset, kind), rows in curves.groupby(["dataset", "kind"], sort=False):

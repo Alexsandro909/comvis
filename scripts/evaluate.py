@@ -176,11 +176,11 @@ def main():
                                     **row, "kind": kind, "strength": strength}.items()
                                     if key in PHOTOMETRIC_COLUMNS})
                 print(f"Photometric: {dataset} {pair_id}", flush=True)
-        synthetic_dir = results_dir() / ("synthetic-partial" if args.limit is not None or args.dataset is not None else "synthetic")
+        synthetic_dir = (args.out if args.out is not None else results_dir()) / ("synthetic-partial" if args.limit is not None or args.dataset is not None else "synthetic")
         synthetic_dir.mkdir(parents=True, exist_ok=True)
         _write_csv(synthetic_dir / "photometric.csv", PHOTOMETRIC_COLUMNS, synthetic_rows)
-        (synthetic_dir / "photometric-run.json").write_text(json.dumps({
-            "created": created, "seed": 0, "sample_per_dataset": args.photometric_sample,
+        (synthetic_dir / "photometric.json").write_text(json.dumps({
+            "created": created, "split": "test", "n_pairs": sum(min(args.photometric_sample, len(ids)) for ids in pairs.values()), "strengths": [0, 0.25, 0.5, 0.75, 1.0], "seed": 0, "sample_per_dataset": args.photometric_sample,
             "orb": args.photometric_orb, "datasets": list(pairs), "limit": args.limit,
             "dataset_filter": args.dataset, "params": {v: {**p.to_dict(), "id": p.id()} for v, p in params.items()}
         }, indent=2) + "\n", encoding="utf-8")
