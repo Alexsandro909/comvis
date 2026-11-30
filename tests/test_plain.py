@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 import pytest
 
-from streetchange import FeatureDetector, Params, Variant, analyze
+from streetchange import Direction, FeatureDetector, Params, Variant, analyze
 from tests.synth import paste_square, textured_scene, warp
 
 
@@ -101,3 +101,66 @@ def test_analysis_drops_small_and_thin_regions_from_the_mask(variant):
                       params=Params(working_long_side=320, min_region_area=40, blur_ksize=1, morph_ksize=1))
     assert {region.area for region in smaller.regions} == {49, 1600}
     assert smaller.mask.sum() == 1649
+
+
+@pytest.mark.parametrize("detector", list(FeatureDetector))
+def test_plain_direction_uses_warped_after(detector):
+    before = textured_scene()
+    # The square and its translated position both lie on plain background.
+    before[125:290, 145:460] = 30
+    changed = paste_square(before, 280, 180, 60, (150, 150, 150))
+    changed[185:235, 285:335:8] = 255
+    homography = np.array([[1.0, 0, 95], [0, 1.0, -24], [0, 0, 1.0]])
+    after = warp(changed, homography)
+
+    result = analyze(before, after, variant=Variant.PLAIN, detector=detector,
+                     params=Params(working_long_side=640))
+
+    assert not result.low_confidence
+    assert len(result.regions) == 1
+    region = result.regions[0]
+    np.testing.assert_allclose(region.bbox, (280, 180, 60, 60), atol=2)
+    assert region.direction == Direction.APPEARED
+
+
+@pytest.mark.parametrize("detector", list(FeatureDetector))
+def test_plain_direction_ignores_invalid_boundary(detector):
+    before = textured_scene()
+    before[:, :180] = 30
+    changed = before.copy()
+    # A smooth brightness transition crosses the overlap margin.
+    columns = np.arange(180)
+    rise = 60 + 150 / (1 + np.exp(-(columns - 46) / 2.5))
+    brightness = 30 + rise * np.clip((155 - columns) / 40, 0, 1)
+    changed[:, :180] = brightness.astype(np.uint8)[None, :, None]
+    homography = np.array([[1.0, 0, 38], [0, 1.0, 0], [0, 0, 1.0]])
+    after = warp(changed, homography)
+
+    result = analyze(before, after, variant=Variant.PLAIN, detector=detector,
+                     params=Params(working_long_side=640, direction_canny_high=100))
+
+    assert not result.low_confidence
+    assert len(result.regions) == 1
+    assert result.regions[0].direction == Direction.MODIFIED
+
+@pytest.mark.parametrize("detector", list(FeatureDetector))
+def test_plain_direction_excludes_edges_seeded_outside_overlap(detector):
+    before = textured_scene()
+    columns = np.arange(180)
+    fade = np.clip((155 - columns) / 40, 0, 1)
+    # Only the part of this edge outside the overlap is strong enough to
+    # seed Canny. Hysteresis can otherwise follow it into the Change Region.
+    contrast = 25 + 100 * np.clip((32 - columns) / 8, 0, 1)
+    lower_half = (np.arange(before.shape[0]) >= 240)[:, None]
+    before[:, :180] = (30 + contrast * fade * lower_half).astype(np.uint8)[..., None]
+    changed = before.copy()
+    changed[:, :180] = (30 + 150 * fade).astype(np.uint8)[None, :, None]
+    homography = np.array([[1.0, 0, 38], [0, 1.0, 0], [0, 0, 1.0]])
+    after = warp(changed, homography)
+
+    result = analyze(before, after, variant=Variant.PLAIN, detector=detector,
+                     params=Params(working_long_side=640, direction_floor=0.001))
+
+    assert not result.low_confidence
+    assert len(result.regions) == 1
+    assert result.regions[0].direction == Direction.MODIFIED

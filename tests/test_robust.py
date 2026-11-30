@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from streetchange import FeatureDetector, Params, Variant, analyze
+from streetchange import Direction, FeatureDetector, Params, Variant, analyze
 from tests.synth import adjust_brightness, adjust_gamma, paste_square, shadow, textured_scene, warp
 
 
@@ -128,3 +128,20 @@ def test_robust_ignores_brightness_clipping(detector, panel_offset, brightness_o
     assert result.valid[panel].all()
     assert result.regions == []
     assert not result.mask.any()
+
+def test_robust_reports_a_new_textured_square_as_appeared():
+    before = textured_scene()
+    before[160:260, 210:310] = 45
+    changed = before.copy()
+    texture = textured_scene(60, 60, seed=1).astype(np.int16)
+    changed[180:240, 230:290] = np.clip(texture * 2 + (0, 0, 55), 0, 255)
+    homography = np.array([[1.0, 0, 38], [0, 1.0, -24], [0, 0, 1.0]])
+    after = warp(changed, homography)
+
+    result = analyze(before, after, variant=Variant.ROBUST, detector=FeatureDetector.SIFT,
+                     params=Params(working_long_side=640))
+
+    assert not result.low_confidence
+    square_region = max(result.regions, key=lambda region: region.area)
+    np.testing.assert_allclose(square_region.bbox, (230, 180, 60, 60), atol=3)
+    assert square_region.direction == Direction.APPEARED
