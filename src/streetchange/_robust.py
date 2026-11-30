@@ -5,27 +5,44 @@ from .params import Params
 
 
 def compare_robust(
-    before: np.ndarray, after: np.ndarray, valid: np.ndarray, params: Params
+    before: np.ndarray,
+    after: np.ndarray,
+    valid: np.ndarray,
+    params: Params,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Compare an Image Pair whose After has already been filled outside overlap."""
     before_gray = cv2.cvtColor(before, cv2.COLOR_BGR2GRAY)
-    after_gray = cv2.cvtColor(after, cv2.COLOR_BGR2GRAY)
+    tone_curve = _estimate_tone_curve(before, after, valid)
+    corrected_after = after
+    if tone_curve is not None:
+        corrected_after = np.where(valid[..., None], cv2.LUT(after, tone_curve), before)
+    after_gray = cv2.cvtColor(corrected_after, cv2.COLOR_BGR2GRAY)
     before_lab = cv2.cvtColor(before, cv2.COLOR_BGR2LAB)
-    after_lab = cv2.cvtColor(after, cv2.COLOR_BGR2LAB)
-    cues = (
-        (_gradient(before_gray, params), _gradient(after_gray, params), params.robust_gradient_floor),
-        (before_lab[..., 1:].astype(np.float32), after_lab[..., 1:].astype(np.float32), params.robust_chroma_floor),
-        (_census(before_gray), _census(after_gray), params.robust_census_floor),
-    )
+    after_lab = cv2.cvtColor(corrected_after, cv2.COLOR_BGR2LAB)
     # A pooled Sobel descriptor needs its blur window plus one Sobel pixel.
     # Census uses a 3x3 window, so the Sobel guard also covers census.
     feature_valid = _interior(valid, params.blur_ksize // 2 + 1)
+    search_radius = params.robust_search_radius
+    # Opening and closing each apply two kernel passes.
     morphology_reach = 4 * (params.morph_ksize // 2)
-    vote_valid = _interior(feature_valid, params.robust_search_radius + morphology_reach)
-    votes = np.zeros(valid.shape, dtype=np.uint8)
-    for first, second, floor in cues:
-        distance = _neighbourhood_distance(first, second, feature_valid, params.robust_search_radius)
-        votes += _cue_vote(distance, vote_valid, floor)
+    vote_valid = _interior(feature_valid, search_radius + morphology_reach)
+
+    gradient_distance = _neighbourhood_distance(
+        _gradient(before_gray, params), _gradient(after_gray, params), feature_valid, search_radius
+    )
+    # Compress strong Sobel peaks so a dark outline cannot drown out interior texture loss.
+    votes = _cue_vote(
+        np.log1p(gradient_distance), vote_valid, np.log1p(params.robust_gradient_floor)
+    ).astype(np.uint8)
+    chroma_distance = _neighbourhood_distance(
+        before_lab[..., 1:].astype(np.float32), after_lab[..., 1:].astype(np.float32),
+        feature_valid, search_radius,
+    )
+    votes += _cue_vote(chroma_distance, vote_valid, params.robust_chroma_floor)
+    census_distance = _neighbourhood_distance(
+        _census(before_gray), _census(after_gray), feature_valid, search_radius
+    )
+    votes += _cue_vote(census_distance, vote_valid, params.robust_census_floor)
 
     eligible = vote_valid & ~_shadow_pixels(before, after, params)
     mask = ((votes >= 2) & eligible).astype(np.uint8)
@@ -34,6 +51,31 @@ def compare_robust(
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
     return mask.astype(bool) & eligible, votes.astype(np.float32) / 3
+
+
+def _estimate_tone_curve(before: np.ndarray, after: np.ndarray, valid: np.ndarray) -> np.ndarray | None:
+    """Fit a single offset or power curve shared across BGR on the overlap."""
+    target = before[valid].astype(np.float32).ravel()
+    source_levels = after[valid].ravel()
+    source = source_levels.astype(np.float32)
+    # Clipped samples cannot identify an inverse tone curve.
+    unclipped = (source > 0) & (source < 255) & (target > 0) & (target < 255)
+    if not unclipped.any():
+        return None
+    levels = np.arange(256, dtype=np.float32)
+    offset = np.median(target[unclipped] - source[unclipped])
+    gamma = np.median(np.log(target[unclipped] / 255) / np.log(source[unclipped] / 255))
+    original_error = np.abs(target - source)
+    best_gain = 1.0  # Ignore improvements within one uint8 level.
+    best_curve = None
+    for curve in (levels + offset, 255 * (levels / 255) ** gamma):
+        lookup = np.rint(np.clip(curve, 0, 255)).astype(np.uint8)
+        error = np.abs(target - lookup[source_levels])
+        gain = float(np.median(original_error - error))
+        if gain > best_gain:
+            best_gain = gain
+            best_curve = lookup
+    return best_curve
 
 
 def _interior(valid: np.ndarray, radius: int) -> np.ndarray:
@@ -57,12 +99,13 @@ def _census(gray: np.ndarray) -> np.ndarray:
     height, width = gray.shape
     padded = cv2.copyMakeBorder(gray, 1, 1, 1, 1, cv2.BORDER_REPLICATE)
     code = np.zeros_like(gray)
+    reference = gray.astype(np.int16) + 1  # Ignore a one-level quantization tie.
     bit = 1
     for y in range(3):
         for x in range(3):
             if (y, x) == (1, 1):
                 continue
-            code |= (padded[y:y + height, x:x + width] > gray).astype(np.uint8) * bit
+            code |= (padded[y:y + height, x:x + width] > reference).astype(np.uint8) * bit
             bit <<= 1
     return code
 
@@ -115,8 +158,10 @@ def _shadow_pixels(before: np.ndarray, after: np.ndarray, params: Params) -> np.
     similar_hue = (hue_delta <= params.shadow_hue_tolerance) | (
         saturation <= params.shadow_saturation_tolerance
     )
+    # An entirely black pixel has no color evidence for a shadow.
     return (
         similar_hue
         & (saturation_delta <= params.shadow_saturation_tolerance)
+        & (after_hsv[..., 2] > 0)
         & (value_drop > before_hsv[..., 2] * params.shadow_min_value_drop)
     )

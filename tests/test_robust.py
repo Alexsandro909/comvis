@@ -6,10 +6,16 @@ from tests.synth import adjust_brightness, adjust_gamma, paste_square, shadow, t
 
 
 @pytest.mark.parametrize("detector", list(FeatureDetector))
-def test_robust_localizes_a_square_after_registration(detector):
+@pytest.mark.parametrize("square", ["white", "textured", "black"])
+def test_robust_localizes_a_square_after_registration(detector, square):
     before = textured_scene()
     homography = np.array([[1.0, 0, 38], [0, 1.0, -24], [0, 0, 1.0]])
-    after = warp(paste_square(before, 230, 180, 60), homography)
+    color = (0, 0, 0) if square == "black" else (230, 230, 230)
+    changed = paste_square(before, 230, 180, 60, color)
+    if square == "textured":
+        texture = textured_scene(60, 60, seed=1)
+        changed[180:240, 230:290] = np.clip(texture.astype(np.int16) * 2 + (0, 0, 55), 0, 255)
+    after = warp(changed, homography)
 
     result = analyze(before, after, variant=Variant.ROBUST, detector=detector,
                      params=Params(working_long_side=640))
@@ -28,7 +34,9 @@ def test_robust_localizes_a_square_after_registration(detector):
     pytest.param(lambda image: adjust_gamma(image, gamma=0.65), id="gamma"),
 ])
 def test_robust_ignores_global_lighting_changes(adjust):
-    before = textured_scene()
+    before = textured_scene(seed=1)
+    for x in range(80, 560, 12):
+        before[80:380, x:x + 6] = (15, 20, 230)
     after = adjust(before)
 
     result = analyze(before, after, params=Params(working_long_side=640))
@@ -37,12 +45,24 @@ def test_robust_ignores_global_lighting_changes(adjust):
     assert not result.mask.any()
 
 
-def test_robust_ignores_a_local_shadow():
+def test_robust_ignores_a_strong_red_shadow_across_the_hue_boundary():
     before = textured_scene()
-    after = shadow(before, [(155, 120), (400, 180), (350, 360), (90, 300)])
+    red = np.random.default_rng(42).integers(140, 241, (180, 220), dtype=np.uint8)
+    before[130:310, 180:400] = np.stack((red // 12, red // 12 + 1, red), axis=-1)
+    after = shadow(before, [(180, 130), (399, 130), (399, 309), (180, 309)], strength=0.94)
+    # A slight blue cast moves the shadow's red hue from 0 to the high 170s.
+    after[130:310, 180:400, 0] = after[130:310, 180:400, 1] + 1
 
     result = analyze(before, after, params=Params(working_long_side=640))
+    without_suppression = analyze(
+        before, after, params=Params(working_long_side=640, shadow_min_value_drop=1.0)
+    )
+    without_hue_tolerance = analyze(
+        before, after, params=Params(working_long_side=640, shadow_hue_tolerance=0)
+    )
 
+    assert without_suppression.mask[150:290, 200:380].any()
+    assert without_hue_tolerance.mask[150:290, 200:380].any()
     assert result.regions == []
     assert not result.mask.any()
 
