@@ -325,12 +325,14 @@ def main():
             if completed == 1 or completed % 10 == 0 or completed == total:
                 print(f"{completed}/{total} Image Pairs ({dataset}: {pair_id})", flush=True)
 
+    model_sha = transient_detector.vehicle_model_sha256
     manifest = {
         "created": created,
         "split": "test",
         "limit": args.limit,
         "dataset_filter": args.dataset,
         "worst_count": args.worst_count,
+        "vehicle_model": {"loaded": model_sha is not None, "sha256": model_sha},
         "datasets": [dataset for dataset, pair_ids in pairs.items() if pair_ids],
         "params": {
             variant: {**params[variant].to_dict(), "id": params[variant].id()}
@@ -349,7 +351,7 @@ def main():
         for dataset, pair_id in sample:
             print(f"Geometric experiment: {dataset}/{pair_id}", flush=True)
             pair = load_pair(dataset, pair_id)
-            geometric_rows.extend(evaluate_view(pair.before, f"{dataset}/{pair_id}"))
+            geometric_rows.extend(evaluate_view(pair.before, f"{dataset}/{pair_id}", params=params[Variant.PLAIN]))
         if not sample:
             print("No dev Image Pairs available for the geometric experiment", flush=True)
 

@@ -106,12 +106,12 @@ def test_exactly_half_of_region_pixels_is_enough():
     params = Params(working_long_side=640)
     region = analyze(before, after, params=params).regions[0]
     # This box covers half the connected pixels and less than half its bounding box.
-    assert region.bbox == (230, 181, 59, 58)
-    assert region.mask[28:, :55].sum() * 2 == region.area
+    assert region.bbox == (231, 181, 58, 58)
+    assert region.mask[:46, :36].sum() * 2 == region.area
 
     class Detector:
         def detect(self, image):
-            return [TransientBox((230, 209, 55, 30), TransientKind.PERSON)]
+            return [TransientBox((231, 181, 36, 46), TransientKind.PERSON)]
 
     result = analyze(before, after, params=params, transient_detector=Detector())
 

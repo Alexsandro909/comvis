@@ -176,7 +176,8 @@ def _shadow_pixels(before: np.ndarray, after: np.ndarray, params: Params) -> np.
     after_hsv = cv2.cvtColor(after, cv2.COLOR_BGR2HSV).astype(np.int16)
     hue_delta = np.abs(before_hsv[..., 0] - after_hsv[..., 0])
     saturation_delta = np.abs(before_hsv[..., 1] - after_hsv[..., 1])
-    value_drop = before_hsv[..., 2] - after_hsv[..., 2]
+    brighter = np.maximum(before_hsv[..., 2], after_hsv[..., 2])
+    darker = np.minimum(before_hsv[..., 2], after_hsv[..., 2])
     hue_delta = np.minimum(hue_delta, 180 - hue_delta)
     saturation = np.maximum(before_hsv[..., 1], after_hsv[..., 1])
     # Hue becomes unstable near grayscale.
@@ -187,6 +188,6 @@ def _shadow_pixels(before: np.ndarray, after: np.ndarray, params: Params) -> np.
     return (
         similar_hue
         & (saturation_delta <= params.shadow_saturation_tolerance)
-        & (after_hsv[..., 2] > 0)
-        & (value_drop > before_hsv[..., 2] * params.shadow_min_value_drop)
+        & (darker > 0)
+        & (brighter - darker > brighter * params.shadow_min_value_drop)
     )

@@ -5,8 +5,7 @@ import numpy as np
 import plotly.express as px
 import streamlit as st
 
-from streetchange.paths import models_dir, results_dir
-from streetchange.transient import MODEL_FILENAME
+from streetchange.paths import results_dir
 
 
 LABELS = {
@@ -130,39 +129,40 @@ else:
         st.dataframe(table, hide_index=True, width="stretch")
 
 st.subheader("Geometric Registration robustness")
-synthetic_runs = {label: path for label, path in (
-    ("Full geometric experiment", root / "synthetic" / "geometric.csv"),
-    ("Partial geometric experiment", root / "synthetic-partial" / "geometric.csv"),
-) if path.is_file() and path.with_suffix(".json").is_file()
-    and (selected_run is None or (selected_run == "eval-partial") == (label == "Partial geometric experiment"))}
-if selected_run is not None:
-    synthetic_runs = {label: path for label, path in synthetic_runs.items()
-                      if json.loads(path.with_suffix(".json").read_text(encoding="utf-8")).get("created") == run.get("created")}
-if not synthetic_runs:
+synthetic_folder = "synthetic-partial" if selected_run == "eval-partial" else "synthetic"
+geometric_path = root / synthetic_folder / "geometric.csv"
+provenance = {}
+if run.get("created") and geometric_path.is_file():
+    try:
+        provenance = json.loads(geometric_path.with_suffix(".json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+if not run.get("created") or not isinstance(provenance, dict) or provenance.get("created") != run["created"]:
     st.info("No saved geometric experiment results. Run `uv run python scripts/evaluate.py`.")
 else:
-    selected = (st.selectbox("Geometric results", list(synthetic_runs))
-                if len(synthetic_runs) > 1 else next(iter(synthetic_runs)))
-    data = pd.read_csv(synthetic_runs[selected])
-    provenance = json.loads(synthetic_runs[selected].with_suffix(".json").read_text(encoding="utf-8"))
+    data = pd.read_csv(geometric_path)
+    if "dataset" not in data.columns:
+        fallback = next(iter(provenance["datasets"])) if len(provenance["datasets"]) == 1 else "Unknown dataset"
+        pair_ids = data["pair_id"].str.partition("/")
+        dataset, separator = pair_ids[0], pair_ids[1]
+        data["dataset"] = dataset.where(separator == "/", fallback)
     data["success"] = data["success"].astype(str).str.lower().eq("true")
     data["corner_error_px"] = pd.to_numeric(data["corner_error_px"], errors="coerce").replace([np.inf, -np.inf], np.nan)
     counts = ", ".join(f"{DATASET_NAMES.get(dataset, dataset)}: {count}" for dataset, count in provenance["datasets"].items())
     st.caption(f"Created {provenance['created']}; dev Image Pairs: {counts}. "
                "Perturbed at working resolution. Failed Registration counts against success rate; "
                "mean corner error excludes failures without an estimate.")
-    for kind, group in data.groupby("kind", sort=False):
-        st.markdown(f"**{kind.capitalize()}**")
+    for (dataset, kind), group in data.groupby(["dataset", "kind"], sort=False):
+        st.markdown(f"**{DATASET_NAMES.get(dataset, dataset)}: {kind.capitalize()}**")
         means = group.groupby(["detector", "magnitude"], as_index=False).agg(
             corner_error_px=("corner_error_px", "mean"), success=("success", "mean"))
         for metric, label in (("corner_error_px", "Mean corner error (px)"),
                               ("success", "Registration success rate")):
             fig = px.line(means, x="magnitude", y=metric, color="detector", markers=True,
                           labels={"magnitude": "Magnitude", metric: label, "detector": "Feature detector"})
-            st.plotly_chart(fig, width="stretch")
+            st.plotly_chart(fig, width="stretch", key=f"geometric-{dataset}-{kind}-{metric}")
 
 
-synthetic_folder = "synthetic-partial" if selected_run == "eval-partial" else "synthetic"
 show_photometric(root / synthetic_folder / "photometric.csv", run)
 
 
@@ -227,18 +227,22 @@ worst_directory = root / ("worst-partial" if selected_run == "eval-partial" else
 _show_worst_examples(_saved_worst_examples(worst_directory, run.get("created") if selected_run else None))
 
 
-def _show_detector_results(report_path, per_pair_path):
+def _show_detector_results(report_path, per_pair_path, vehicle_model):
     st.subheader("Vehicle detector reliability and suppression")
     reliability, suppression = st.columns(2)
     with reliability:
-        if not report_path.is_file():
-            if (models_dir() / MODEL_FILENAME).is_file():
-                st.info("No vehicle detector scores saved yet. "
-                        "Run `uv run python scripts/train_vehicle_detector.py` to save dev scores.")
-            else:
-                st.info("No vehicle detector trained yet.")
+        report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.is_file() else None
+        if vehicle_model.get("loaded") is False:
+            st.info("This run was people-only.")
+        elif not vehicle_model.get("sha256"):
+            st.info("Vehicle model provenance is unavailable for this run.")
+        elif report is None:
+            st.info("No vehicle detector scores saved yet.")
+        elif not report.get("model_sha256"):
+            st.info("The saved vehicle detector report is for an unknown model.")
+        elif report["model_sha256"] != vehicle_model["sha256"]:
+            st.info("The saved vehicle detector report is for a different model.")
         else:
-            report = json.loads(report_path.read_text(encoding="utf-8"))
             sample = f"PSCD {report['split']} split"
             if "n_views" in report:
                 if "n_photos" in report:
@@ -273,4 +277,5 @@ def _show_detector_results(report_path, per_pair_path):
 
 
 _show_detector_results(root / "detector" / "vehicle.json",
-                       directory / "per_pair.csv" if selected_run else None)
+                       directory / "per_pair.csv" if selected_run else None,
+                       run.get("vehicle_model", {}))
