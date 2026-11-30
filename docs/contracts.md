@@ -134,7 +134,8 @@ def corner_error(h_est: np.ndarray, h_true: np.ndarray, size: tuple[int, int], *
 - Shapes must match the prediction mask. Callers resize ground truth and valid masks to the working resolution with nearest-neighbour interpolation.
 - Pixels count only where `valid` (and, when an Analysis is given, also `analysis.valid`).
 - Zero-division: no predicted pixels → precision 1.0 if fn == 0, else 0.0. No ground-truth pixels → recall 1.0 if fp == 0, else 0.0. f1 = 0 when p + r == 0. iou = tp / (tp + fp + fn), 1.0 when the denominator is 0.
-- An instance is hit when any Change Region covers at least one of its valid pixels.
+- An instance is hit when any Change Region covers at least one of its valid pixels. Instances with no valid pixel are unscorable and left out of `hit_rate` entirely (numerator and denominator); `hit_rate` is `None` when no scorable instance remains.
+- `false_alarms` checks overlap against all ground-truth Change pixels, valid or not: a region touching any ground-truth Change pixel is not a false alarm.
 - `corner_error`: mean Euclidean distance between `h_est` and `h_true` applied to the four corners (0,0), (w-1,0), (w-1,h-1), (0,h-1) of an After of `size=(w, h)`; success when it is at most `threshold_px`.
 
 ### Other public helpers
