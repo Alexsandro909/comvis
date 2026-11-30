@@ -1,27 +1,29 @@
 {
   "_meta": {
     "dataset": [
+      "pscd",
       "vlcmucd"
     ],
     "split": "dev",
-    "created": "2026-11-30T03:00:40.216368+00:00",
+    "created": "2026-11-30T06:36:13.621132+00:00",
     "seed": 0,
     "sample_size": {
+      "pscd": 150,
       "vlcmucd": 150
     },
     "transient_suppression": true,
     "dev_f1": {
       "baseline": {
-        "default": 0.1403298098374235,
-        "tuned": 0.14371623354019195
+        "default": 0.13222648236861803,
+        "tuned": 0.1330961809819992
       },
       "plain": {
-        "default": 0.13698006265642695,
-        "tuned": 0.13984014485452032
+        "default": 0.12906172440702415,
+        "tuned": 0.13120197962899438
       },
       "robust": {
-        "default": 0.18323321242682067,
-        "tuned": 0.1904149697563697
+        "default": 0.13239029728210655,
+        "tuned": 0.13239029728210655
       }
     }
   },
@@ -31,7 +33,7 @@
     "min_overlap": 0.5,
     "border_erode_px": 2,
     "suppress_overlap": 0.5,
-    "blur_ksize": 1,
+    "blur_ksize": 5,
     "diff_threshold": 25,
     "morph_ksize": 5,
     "ratio_test": 0.75,
@@ -59,7 +61,7 @@
     "min_overlap": 0.5,
     "border_erode_px": 2,
     "suppress_overlap": 0.5,
-    "blur_ksize": 1,
+    "blur_ksize": 5,
     "diff_threshold": 25,
     "morph_ksize": 5,
     "ratio_test": 0.75,
@@ -93,7 +95,7 @@
     "ratio_test": 0.75,
     "ransac_threshold_px": 3.0,
     "max_features": 2000,
-    "min_region_area": 350,
+    "min_region_area": 100,
     "direction_blur_ksize": 5,
     "direction_floor": 0.002,
     "direction_canny_low": 50,
