@@ -23,6 +23,37 @@ LABELS = {
 DATASET_NAMES = {"vlcmucd": "VL-CMU-CD", "pscd": "PSCD"}
 
 
+def show_photometric(path, run):
+    st.subheader("Photometric Nuisance")
+    try:
+        provenance = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+        matches = (
+            bool(run.get("created"))
+            and provenance.get("created") == run["created"]
+            and provenance.get("split") == run.get("split") == "test"
+            and provenance.get("datasets") == run.get("datasets")
+            and provenance.get("n_pairs", 0) > 0
+            and bool(provenance.get("strengths"))
+        )
+    except (OSError, ValueError, AttributeError, TypeError):
+        matches = False
+    if not matches or not path.is_file():
+        st.info("No saved photometric experiment for this run. Run `uv run python scripts/evaluate.py` to generate it.")
+        return
+
+    curves = pd.read_csv(path)
+    count = provenance["n_pairs"]
+    st.caption(f"Mean F1 over {count} test Image Pairs. The Nuisance is applied to the After.")
+    for (dataset, kind), rows in curves.groupby(["dataset", "kind"], sort=False):
+        st.markdown(f"**{DATASET_NAMES.get(dataset, dataset)}: {kind.capitalize()}**")
+        rows = rows.copy()
+        variants = rows["variant"].str.capitalize()
+        detector = rows["detector"]
+        rows["Pipeline Variant"] = variants.where(detector == "none", variants + " (" + detector.str.upper() + ")")
+        chart = rows.groupby(["strength", "Pipeline Variant"])["f1"].mean().unstack()
+        st.line_chart(chart, x_label="Strength", y_label="Mean F1")
+
+
 st.title("Evaluate")
 root = results_dir()
 saved_runs = {
@@ -33,6 +64,8 @@ saved_runs = {
     )
     if (directory / "summary.csv").is_file()
 }
+directory = None
+run = {}
 if not saved_runs:
     st.info("No saved evaluation results. Run `uv run python scripts/evaluate.py` to evaluate test Image Pairs.")
 else:
@@ -66,19 +99,5 @@ else:
         st.dataframe(table, hide_index=True, width="stretch")
 
 
-st.subheader("Photometric Nuisance")
-photometric_path = root / "synthetic" / "photometric.csv"
-photometric_manifest = photometric_path.with_suffix(".json")
-if not photometric_path.is_file() or not photometric_manifest.is_file():
-    st.info("No saved photometric experiment. Run the full evaluation to generate it.")
-else:
-    provenance = json.loads(photometric_manifest.read_text(encoding="utf-8"))
-    st.caption(f"Test split ? {provenance['n_pairs']} Image Pairs ? created {provenance['created']}")
-    curves = pd.read_csv(photometric_path)
-    st.caption("Mean F1 across sampled test Image Pairs; the Nuisance is applied to the After.")
-    for (dataset, kind), rows in curves.groupby(["dataset", "kind"], sort=False):
-        st.markdown(f"**{DATASET_NAMES.get(dataset, dataset)} ? {kind.capitalize()}**")
-        rows = rows.copy()
-        rows["Pipeline Variant"] = rows["variant"].str.capitalize() + " (" + rows["detector"].str.upper() + ")"
-        chart = rows.groupby(["strength", "Pipeline Variant"])["f1"].mean().unstack()
-        st.line_chart(chart, x_label="Strength", y_label="Mean F1")
+synthetic_folder = "synthetic-partial" if directory == root / "eval-partial" else "synthetic"
+show_photometric(root / synthetic_folder / "photometric.csv", run)

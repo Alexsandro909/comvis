@@ -21,7 +21,12 @@ from streetchange.paths import results_dir
 from streetchange.perturb import photometric
 
 
-PHOTOMETRIC_COLUMNS = ("dataset", "variant", "detector", "kind", "strength", "pair_id", "precision", "recall", "f1", "iou")
+PHOTOMETRIC_STRENGTHS = (0, 0.25, 0.5, 0.75, 1.0)
+PHOTOMETRIC_KINDS = ("brightness", "gamma", "shadow")
+PHOTOMETRIC_COLUMNS = (
+    "dataset", "variant", "detector", "kind", "strength", "pair_id",
+    "precision", "recall", "f1", "iou",
+)
 
 METRICS = ("precision", "recall", "f1", "iou", "hit_rate")
 PER_PAIR_COLUMNS = (
@@ -90,6 +95,56 @@ def _write_csv(path, columns, rows):
         writer.writerows(rows)
 
 
+def _run_photometric(pairs, directory, manifest, params, transient_detector, sample_size, orb):
+    seed = 0
+    samples = {
+        dataset: random.Random(seed).sample(ids, min(sample_size, len(ids)))
+        for dataset, ids in pairs.items() if ids
+    }
+    combinations = [(variant, FeatureDetector.SIFT) for variant in Variant]
+    if orb:
+        combinations.extend((variant, FeatureDetector.ORB) for variant in (Variant.PLAIN, Variant.ROBUST))
+
+    rows = []
+    for dataset, pair_ids in samples.items():
+        for index, pair_id in enumerate(pair_ids):
+            print(f"Photometric experiment: {dataset}/{pair_id}", flush=True)
+            pair = load_pair(dataset, pair_id)
+            for strength in PHOTOMETRIC_STRENGTHS:
+                # All three kinds have the same unperturbed control.
+                controls = {}
+                for kind in PHOTOMETRIC_KINDS:
+                    after = photometric(pair.after, kind, strength, seed=index)
+                    for variant, detector in combinations:
+                        key = variant, detector
+                        if key not in controls:
+                            analysis = analyze(
+                                pair.before, after, variant=variant, detector=detector,
+                                params=params[variant],
+                                transient_detector=transient_detector if variant == Variant.ROBUST else None,
+                            )
+                            row = _pair_row(pair, analysis)
+                            if strength == 0:
+                                controls[key] = row
+                        else:
+                            row = controls[key]
+                        values = {**row, "kind": kind, "strength": strength}
+                        rows.append({column: values[column] for column in PHOTOMETRIC_COLUMNS})
+
+    provenance = {
+        "created": manifest["created"], "datasets": list(samples), "split": manifest["split"],
+        "n_pairs": sum(map(len, samples.values())), "strengths": PHOTOMETRIC_STRENGTHS,
+        "seed": seed, "sample_size_per_dataset": sample_size, "orb": orb,
+    }
+    directory.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=directory) as staging:
+        staging = Path(staging)
+        _write_csv(staging / "photometric.csv", PHOTOMETRIC_COLUMNS, rows)
+        (staging / "photometric.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
+        for name in ("photometric.csv", "photometric.json"):
+            (staging / name).replace(directory / name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     datasets = available_datasets()
@@ -107,6 +162,10 @@ def main():
         parser.error("--photometric-sample must be positive")
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be a positive integer")
+    partial = args.limit is not None or args.dataset is not None
+    root = results_dir()
+    if partial and args.out is not None and args.out.resolve() == (root / "eval").resolve():
+        parser.error("Partial run output cannot overwrite the full evaluation")
 
     selected = [args.dataset] if args.dataset else datasets
     pairs = {dataset: list_pairs(dataset, split="test")[:args.limit] for dataset in selected}
@@ -155,36 +214,6 @@ def main():
             if completed == 1 or completed % 10 == 0 or completed == total:
                 print(f"{completed}/{total} Image Pairs ({dataset}: {pair_id})", flush=True)
 
-    if not args.skip_photometric:
-        synthetic_rows = []
-        for dataset, pair_ids in pairs.items():
-            sample = random.Random(0).sample(pair_ids, min(args.photometric_sample, len(pair_ids)))
-            for index, pair_id in enumerate(sample):
-                pair = load_pair(dataset, pair_id)
-                for kind in ("brightness", "gamma", "shadow"):
-                    for strength in (0, 0.25, 0.5, 0.75, 1.0):
-                        after = photometric(pair.after, kind, strength, seed=index)
-                        for variant in Variant:
-                            detectors = [FeatureDetector.SIFT]
-                            if variant != Variant.BASELINE and args.photometric_orb:
-                                detectors.append(FeatureDetector.ORB)
-                            for detector in detectors:
-                                analysis = analyze(pair.before, after, variant=variant, detector=detector,
-                                                   params=params[variant], transient_detector=transient_detector if variant == Variant.ROBUST else None)
-                                row = _pair_row(pair, analysis)
-                                synthetic_rows.append({key: value for key, value in {
-                                    **row, "kind": kind, "strength": strength}.items()
-                                    if key in PHOTOMETRIC_COLUMNS})
-                print(f"Photometric: {dataset} {pair_id}", flush=True)
-        synthetic_dir = (args.out if args.out is not None else results_dir()) / ("synthetic-partial" if args.limit is not None or args.dataset is not None else "synthetic")
-        synthetic_dir.mkdir(parents=True, exist_ok=True)
-        _write_csv(synthetic_dir / "photometric.csv", PHOTOMETRIC_COLUMNS, synthetic_rows)
-        (synthetic_dir / "photometric.json").write_text(json.dumps({
-            "created": created, "split": "test", "n_pairs": sum(min(args.photometric_sample, len(ids)) for ids in pairs.values()), "strengths": [0, 0.25, 0.5, 0.75, 1.0], "seed": 0, "sample_per_dataset": args.photometric_sample,
-            "orb": args.photometric_orb, "datasets": list(pairs), "limit": args.limit,
-            "dataset_filter": args.dataset, "params": {v: {**p.to_dict(), "id": p.id()} for v, p in params.items()}
-        }, indent=2) + "\n", encoding="utf-8")
-
     manifest = {
         "created": created,
         "split": "test",
@@ -196,10 +225,12 @@ def main():
             for variant, detectors in combinations.items() if detectors
         },
     }
-    partial = args.limit is not None or args.dataset is not None
-    directory = args.out if args.out is not None else results_dir() / (
-        "eval-partial" if partial else "eval"
-    )
+    directory = args.out if args.out is not None else root / ("eval-partial" if partial else "eval")
+    if not args.skip_photometric:
+        synthetic_root = args.out if args.out is not None else root
+        synthetic = synthetic_root / ("synthetic-partial" if partial else "synthetic")
+        _run_photometric(pairs, synthetic, manifest, params, transient_detector,
+                         args.photometric_sample, args.photometric_orb)
     directory.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=directory) as staging:
         staging = Path(staging)

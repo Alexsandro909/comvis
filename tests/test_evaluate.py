@@ -7,6 +7,7 @@ import sys
 
 import cv2
 import numpy as np
+from streamlit.testing.v1 import AppTest
 
 from streetchange import Params
 
@@ -14,7 +15,7 @@ from streetchange import Params
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "evaluate.py"
 
 
-def test_evaluation_writes_test_split_scores_and_params(tmp_path):
+def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
     data = tmp_path / "data"
     prepared = data / "prepared" / "synthetic"
     for pair_id in ("a-changed", "b-unchanged"):
@@ -42,20 +43,21 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path):
     other.mkdir()
     (other / "split.json").write_text('{"not-selected": "dev"}', encoding="utf-8")
     tuned = {"working_long_side": 32, "blur_ksize": 1, "morph_ksize": 1}
+    registered = {"working_long_side": 64}
     (tmp_path / "params").mkdir()
     (tmp_path / "params" / "tuned.json").write_text(
-        json.dumps({"baseline": tuned}), encoding="utf-8"
+        json.dumps({"baseline": tuned, "plain": registered, "robust": registered}), encoding="utf-8"
     )
     results = tmp_path / "results"
 
-    def run(*args):
+    def run(*args, check=True):
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             cwd=tmp_path,
             env={**os.environ, "STREETCHANGE_DATA": str(data), "STREETCHANGE_RESULTS": str(results)},
             capture_output=True,
             text=True,
-            check=True,
+            check=check,
         )
 
     def read_csv(name, columns, folder="eval"):
@@ -97,7 +99,33 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path):
     assert manifest["datasets"] == ["synthetic"]
     assert manifest["params"]["baseline"]["id"] == summary["params_id"] == tuned_id
     assert {row["params_id"] for row in baseline} == {tuned_id}
-    assert manifest["params"]["plain"]["id"] == Params().id()
+    assert manifest["params"]["plain"]["id"] == Params.from_dict(registered).id()
+
+    photometric_columns = "dataset variant detector kind strength pair_id precision recall f1 iou"
+    curves = read_csv("photometric.csv", photometric_columns, "synthetic")
+    strengths = [0, 0.25, 0.5, 0.75, 1]
+    assert len(curves) == 2 * 3 * 5 * 3
+    assert {(r["variant"], r["detector"]) for r in curves} == {
+        ("baseline", "none"), ("plain", "sift"), ("robust", "sift"),
+    }
+    assert {float(r["strength"]) for r in curves} == set(strengths)
+    assert {r["kind"] for r in curves} == {"brightness", "gamma", "shadow"}
+    assert {float(r["f1"]) for r in curves if r["variant"] == "baseline" and float(r["strength"]) == 0} == {1}
+    provenance = json.loads((results / "synthetic" / "photometric.json").read_text(encoding="utf-8"))
+    assert provenance["created"] == manifest["created"]
+    assert provenance["datasets"] == ["synthetic"]
+    assert provenance["split"] == "test"
+    assert provenance["n_pairs"] == 2
+    assert provenance["strengths"] == strengths
+
+    monkeypatch.setenv("STREETCHANGE_RESULTS", str(results))
+    page = SCRIPT.parents[1] / "app" / "pages" / "evaluate.py"
+    app = AppTest.from_file(str(page), default_timeout=30).run()
+    assert not app.exception
+    assert len(app.get("vega_lite_chart")) == 3
+    rejected = run("--photometric-sample", "0", check=False)
+    assert rejected.returncode == 2
+    assert read_csv("photometric.csv", photometric_columns, "synthetic") == curves
 
     snapshot = {path.name: path.read_bytes() for path in (results / "eval").iterdir()}
     for args, limit, dataset_filter, pair_ids in [
@@ -114,5 +142,13 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path):
         assert partial_manifest["dataset_filter"] == dataset_filter
         assert {path.name: path.read_bytes() for path in (results / "eval").iterdir()} == snapshot
 
-    run("--limit", "1", "--out", "custom-results")
+    run("--limit", "1", "--out", "custom-results", "--photometric-orb")
     assert (tmp_path / "custom-results" / "summary.csv").is_file()
+    assert (tmp_path / "custom-results" / "synthetic-partial" / "photometric.csv").is_file()
+    assert read_csv("photometric.csv", photometric_columns, "synthetic") == curves
+
+    run("--skip-photometric")
+    app.run()
+    assert not app.exception
+    assert not app.get("vega_lite_chart")
+    assert any("No saved photometric experiment" in item.value for item in app.info)
