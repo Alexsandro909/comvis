@@ -178,7 +178,7 @@ def prepare(raw, output):
             privacy = read_layer(raw / f"privacy_mask_{time}" / name, gt.shape, optional=True)
             if privacy is not None:
                 valid &= privacy == 0
-        gt = (gt & valid).astype(np.uint8) * 255
+        gt = gt.astype(np.uint8) * 255
         valid = valid.astype(np.uint8) * 255
         index = Path(name).stem
         block = int(index) // BLOCK_SIZE

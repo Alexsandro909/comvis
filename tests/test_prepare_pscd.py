@@ -20,9 +20,9 @@ def write(root, folder, image, index=0):
     assert cv2.imwrite(str(directory / f"{index:08}.png"), image)
 
 
-def prepare(data):
+def prepare(data, *options):
     subprocess.run(
-        [sys.executable, str(SCRIPT)],
+        [sys.executable, str(SCRIPT), *options],
         env={**os.environ, "STREETCHANGE_DATA": str(data)},
         check=True,
     )
@@ -91,7 +91,7 @@ def test_adapts_ground_truth_and_preserves_vehicle_pixels_for_scoring(tmp_path, 
     view = load_pair("pscd", "00000000_000")
     assert view.gt.dtype == view.valid.dtype == np.bool_
     # In the middle row x=400 and x=625 see the vehicle and person.
-    assert view.gt[384, [260, 400, 512, 625, 765]].tolist() == [True, False, False, False, True]
+    assert view.gt[384, [260, 400, 512, 625, 765]].tolist() == [True, False, True, False, True]
     assert view.valid[384, [260, 400, 512, 625, 765]].tolist() == [True, True, False, True, True]
 
 def test_location_split_and_vehicle_instance_crops(tmp_path):
