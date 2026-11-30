@@ -64,3 +64,18 @@ else:
         table["Pipeline Variant"] = table["Pipeline Variant"].str.capitalize()
         table["Feature detector"] = table["Feature detector"].replace({"sift": "SIFT", "orb": "ORB"})
         st.dataframe(table, hide_index=True, width="stretch")
+
+
+st.subheader("Photometric Nuisance")
+photometric_path = root / "synthetic" / "photometric.csv"
+if not photometric_path.is_file():
+    st.info("No saved photometric experiment. Run the full evaluation to generate it.")
+else:
+    curves = pd.read_csv(photometric_path)
+    st.caption("Mean F1 across sampled test Image Pairs; the Nuisance is applied to the After.")
+    for (dataset, kind), rows in curves.groupby(["dataset", "kind"], sort=False):
+        st.markdown(f"**{DATASET_NAMES.get(dataset, dataset)} ? {kind.capitalize()}**")
+        rows = rows.copy()
+        rows["Pipeline Variant"] = rows["variant"].str.capitalize() + " (" + rows["detector"].str.upper() + ")"
+        chart = rows.groupby(["strength", "Pipeline Variant"])["f1"].mean().unstack()
+        st.line_chart(chart, x_label="Strength", y_label="Mean F1")
