@@ -49,3 +49,38 @@ def test_evaluate_browses_saved_worst_image_pairs_for_selected_run(tmp_path, mon
         "Before", "After", "Ground truth", "Prediction", "Suppressed Regions",
     ]
     assert any("Suppressed Regions" in item.value and "vehicle" in item.value for item in app.caption)
+
+
+def test_evaluate_shows_dev_vehicle_reliability_beside_robust_test_suppression(tmp_path, monkeypatch):
+    results = tmp_path / "results"
+    monkeypatch.setenv("STREETCHANGE_RESULTS", str(results))
+    page = Path(__file__).resolve().parents[1] / "app" / "pages" / "evaluate.py"
+    app = AppTest.from_file(str(page)).run()
+    assert any("No vehicle detector trained yet" in item.value for item in app.info)
+
+    detector = results / "detector"
+    detector.mkdir(parents=True)
+    (detector / "vehicle.json").write_text(
+        '{"split":"dev","precision":0.75,"recall":0.5,"n_positive":8,"n_negative":16}'
+    )
+    evaluation = results / "eval"
+    evaluation.mkdir()
+    (evaluation / "run.json").write_text('{"created": "current"}')
+    (evaluation / "summary.csv").write_text(
+        "dataset,variant,detector,precision,recall,f1,iou,hit_rate,false_alarms_per_pair,"
+        "mean_runtime_s,low_confidence_rate,n_pairs,params_id\n"
+        "pscd,robust,sift,0.5,0.5,0.5,0.33,0.5,0,0.2,0,2,abcd\n"
+    )
+    (evaluation / "per_pair.csv").write_text(
+        "dataset,variant,detector,n_suppressed\n"
+        "pscd,robust,sift,0\npscd,robust,sift,3\npscd,plain,sift,0\n"
+    )
+    app.run()
+    assert not app.exception
+    metrics = {item.label: item.value for item in app.metric}
+    assert metrics["Vehicle precision"] == "75.0%"
+    assert metrics["Vehicle recall"] == "50.0%"
+    assert any("Dev split" in item.value and "8 positive" in item.value for item in app.caption)
+    table = app.dataframe[-1].value
+    assert table["Mean Suppressed Regions per Image Pair"].tolist() == [1.5]
+    assert table["Feature detector"].tolist() == ["SIFT"]

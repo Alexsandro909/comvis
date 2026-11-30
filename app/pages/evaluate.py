@@ -179,3 +179,38 @@ def _show_worst_examples(datasets):
 
 worst_directory = root / ("worst-partial" if selected_run == "eval-partial" else "worst")
 _show_worst_examples(_saved_worst_examples(worst_directory, run.get("created") if selected_run else None))
+
+
+def _show_detector_results(report_path, per_pair_path):
+    st.subheader("Vehicle detector reliability and suppression")
+    reliability, suppression = st.columns(2)
+    with reliability:
+        if not report_path.is_file():
+            st.info("No vehicle detector trained yet.")
+        else:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            st.caption(f"{report['split'].capitalize()} split . "
+                       f"{report['n_positive']} positive, {report['n_negative']} negative")
+            precision, recall = st.columns(2)
+            precision.metric("Vehicle precision", f"{report['precision']:.1%}")
+            recall.metric("Vehicle recall", f"{report['recall']:.1%}")
+    with suppression:
+        if per_pair_path is not None and per_pair_path.is_file():
+            rows = pd.read_csv(per_pair_path)
+            robust = rows.loc[rows["variant"] == "robust"]
+            if not robust.empty:
+                means = robust.groupby(["dataset", "detector"], as_index=False)["n_suppressed"].mean()
+                means["dataset"] = means["dataset"].replace(DATASET_NAMES)
+                means["detector"] = means["detector"].str.upper()
+                st.caption("Robust suppression on the test split, across all Transient Objects.")
+                st.dataframe(means.rename(columns={
+                    "dataset": "Dataset",
+                    "detector": LABELS["detector"],
+                    "n_suppressed": "Mean Suppressed Regions per Image Pair",
+                }), hide_index=True, width="stretch")
+                return
+        st.info("No saved Robust suppression results for this run.")
+
+
+_show_detector_results(root / "detector" / "vehicle.json",
+                       directory / "per_pair.csv" if selected_run else None)
