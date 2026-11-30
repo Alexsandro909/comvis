@@ -212,7 +212,7 @@ def test_estimates_sensor_footprint_from_all_panoramas(tmp_path):
     for index in (0, 1):
         for time, value in (("t0", 25), ("t1", 225 if index else 25)):
             image = np.full((*shape, 3), value, np.uint8)
-            image[footprint] = 100
+            image[footprint] = 190 if index == 1 and time == "t1" else 100
             image[36:40, 86:94] = 100  # Stable area disconnected from the bottom.
             write(raw, time, image, index)
             write(raw, f"label_{time}", np.ones(shape, np.uint8), index)

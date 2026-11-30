@@ -17,7 +17,9 @@ from streetchange.paths import data_dir
 WIDTH, HEIGHT = 1024, 768
 HEADINGS = range(0, 360, 45)
 BLOCK_SIZE = 10
-SENSOR_STD_THRESHOLD = 8.0  # BGR intensity levels on the 0–255 scale, per channel.
+# Maximum per-channel temporal standard deviation on the 0–255 scale.
+# Lower thresholds in a PSCD pilot excluded the footprint from the View FOV.
+SENSOR_STD_THRESHOLD = 40.0
 VEHICLE = "moving-object--vehicle"
 TRANSIENT_LABELS = {
     VEHICLE, "moving-object--vehicle-group", "human", "group-of-human", "human-in-vehicle"
