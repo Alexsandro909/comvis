@@ -328,3 +328,49 @@ def test_cli_default_samples_twenty_per_dataset_and_keeps_full_output(tmp_path, 
     assert (out / "synthetic-partial" / "geometric.csv").is_file()
     assert json.loads(manifest.read_text())["limit"] is None
     assert json.loads((out / "eval-partial" / "run.json").read_text())["limit"] == 1
+
+
+def test_evaluation_saves_lowest_f1_gallery_and_keeps_full_run(tmp_path):
+    prepared = tmp_path / "data" / "prepared" / "synthetic"
+    splits = {"a-perfect": "test", "z-missed": "test", "dev": "dev"}
+    for pair_id in splits:
+        directory = prepared / "pairs" / pair_id
+        directory.mkdir(parents=True)
+        before = np.zeros((64, 2048, 3), dtype=np.uint8)
+        gt = np.zeros(before.shape[:2], dtype=np.uint8)
+        if pair_id != "a-perfect":
+            gt[:, 512:1024] = 255
+        for name, image in {"before": before, "after": before, "gt": gt,
+                            "valid": np.full_like(gt, 255)}.items():
+            assert cv2.imwrite(str(directory / f"{name}.png"), image)
+        (directory / "meta.json").write_text("{}", encoding="utf-8")
+    (prepared / "split.json").write_text(json.dumps(splits), encoding="utf-8")
+    results = tmp_path / "results"
+
+    def run(*args):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--skip-geometric", "--skip-photometric", *args], cwd=tmp_path,
+            env={**os.environ, "STREETCHANGE_DATA": str(tmp_path / "data"),
+                 "STREETCHANGE_RESULTS": str(results)}, capture_output=True, text=True,
+        )
+
+    full = run("--worst-count", "1")
+    assert full.returncode == 0, full.stderr
+    worst = results / "worst"
+    baseline = worst / "synthetic" / "baseline-none"
+    assert [path.name for path in baseline.iterdir()] == ["1_z-missed"]
+    example = baseline / "1_z-missed"
+    info = json.loads((example / "info.json").read_text(encoding="utf-8"))
+    manifest = json.loads((results / "eval" / "run.json").read_text(encoding="utf-8"))
+    assert info["f1"] == 0
+    assert info["created"] == manifest["created"]
+    for name in ("before", "after", "gt", "prediction", "suppressed"):
+        assert cv2.imread(str(example / f"{name}.png")).shape == (32, 1024, 3)
+    assert (cv2.imread(str(example / "gt.png")) != 0).any()
+
+    snapshot = {path: path.read_bytes() for path in worst.rglob("*") if path.is_file()}
+    partial = run("--limit", "1")
+    assert partial.returncode == 0, partial.stderr
+    assert (results / "worst-partial" / "synthetic" / "baseline-none" / "1_a-perfect").is_dir()
+    assert run("--worst-count", "-1").returncode != 0
+    assert {path: path.read_bytes() for path in worst.rglob("*") if path.is_file()} == snapshot

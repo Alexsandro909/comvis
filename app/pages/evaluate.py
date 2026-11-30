@@ -5,7 +5,8 @@ import numpy as np
 import plotly.express as px
 import streamlit as st
 
-from streetchange.paths import results_dir
+from streetchange.paths import models_dir, results_dir
+from streetchange.transient import MODEL_FILENAME
 
 
 LABELS = {
@@ -67,18 +68,6 @@ def show_photometric(path, run):
 
 st.title("Evaluate")
 root = results_dir()
-vehicle_report = root / "detector" / "vehicle.json"
-if vehicle_report.is_file():
-    vehicle = json.loads(vehicle_report.read_text(encoding="utf-8"))
-    st.subheader("Vehicle detector")
-    precision, recall = st.columns(2)
-    precision.metric("Precision", f"{vehicle['precision']:.1%}")
-    recall.metric("Recall", f"{vehicle['recall']:.1%}")
-    st.caption(f"PSCD {vehicle['split']} split at IoU ≥ 0.5. "
-               f"{vehicle['n_positive']:,} annotated vehicle instances.")
-    if vehicle.get("scope"):
-        st.caption(vehicle["scope"])
-
 selected_run = None
 saved_runs = {
     label: directory
@@ -175,3 +164,113 @@ else:
 
 synthetic_folder = "synthetic-partial" if selected_run == "eval-partial" else "synthetic"
 show_photometric(root / synthetic_folder / "photometric.csv", run)
+
+
+WORST_IMAGES = {
+    "before": "Before",
+    "after": "After",
+    "gt": "Ground truth",
+    "prediction": "Prediction",
+    "suppressed": "Suppressed Regions",
+}
+
+
+def _saved_worst_examples(directory, created):
+    datasets = {}
+    if not created:
+        return datasets
+    for info_path in sorted(directory.glob("*/*/*/info.json")):
+        folder = info_path.parent
+        if not all((folder / f"{name}.png").is_file() for name in WORST_IMAGES):
+            continue
+        try:
+            info = json.loads(info_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if info.get("created") == created:
+            dataset, combination, _ = folder.relative_to(directory).parts
+            datasets.setdefault(dataset, {}).setdefault(combination, []).append((info, folder))
+    return datasets
+
+
+def _combination_label(combination):
+    variant, detector = combination.rsplit("-", 1)
+    return f"{variant.capitalize()} / {detector.upper() if detector != 'none' else 'None'}"
+
+
+def _show_worst_examples(datasets):
+    st.subheader("Worst-case Image Pairs")
+    if not datasets:
+        st.info("No saved worst-case Image Pairs. Run `uv run python scripts/evaluate.py`.")
+        return
+    dataset = st.selectbox("Worst-case dataset", list(datasets),
+                           format_func=lambda name: DATASET_NAMES.get(name, name))
+    groups = datasets[dataset]
+    combination = st.selectbox("Pipeline Variant and feature detector", list(groups),
+                               format_func=_combination_label)
+    examples = sorted(groups[combination], key=lambda example: example[0]["rank"])
+    index = st.selectbox("Worst-case rank", range(len(examples)),
+                         format_func=lambda i: f"{examples[i][0]['rank']}. {examples[i][0]['pair_id']}")
+    info, folder = examples[index]
+    for column, key in zip(st.columns(4), ("precision", "recall", "f1", "iou")):
+        column.metric(LABELS[key], f"{info[key]:.3f}")
+    if info.get("low_confidence"):
+        st.warning("Low Confidence in Registration for this Image Pair.")
+    for keys in (("before", "after"), ("gt", "prediction", "suppressed")):
+        for column, key in zip(st.columns(len(keys)), keys):
+            column.image(str(folder / f"{key}.png"), caption=WORST_IMAGES[key], width="stretch")
+    reasons = ", ".join(sorted(set(info.get("suppressed_reasons", []))))
+    st.caption(f"Suppressed Regions: {info['n_suppressed']}" + (f" ({reasons})" if reasons else ""))
+
+
+worst_directory = root / ("worst-partial" if selected_run == "eval-partial" else "worst")
+_show_worst_examples(_saved_worst_examples(worst_directory, run.get("created") if selected_run else None))
+
+
+def _show_detector_results(report_path, per_pair_path):
+    st.subheader("Vehicle detector reliability and suppression")
+    reliability, suppression = st.columns(2)
+    with reliability:
+        if not report_path.is_file():
+            if (models_dir() / MODEL_FILENAME).is_file():
+                st.info("No vehicle detector scores saved yet. "
+                        "Run `uv run python scripts/train_vehicle_detector.py` to save dev scores.")
+            else:
+                st.info("No vehicle detector trained yet.")
+        else:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            sample = f"PSCD {report['split']} split"
+            if "n_views" in report:
+                if "n_photos" in report:
+                    sample += f" on {report['n_views']:,} Image Pairs ({report['n_photos']:,} photographs)"
+                else:
+                    sample += f" on {report['n_views']:,} photographs"
+            if "iou_threshold" in report:
+                sample += f" at IoU ≥ {report['iou_threshold']:g}"
+            st.caption(f"{sample}. {report['n_positive']:,} annotated vehicle instances, "
+                       f"{report['n_negative']:,} photographs without changed-vehicle annotations.")
+            precision, recall = st.columns(2)
+            precision.metric("Vehicle precision", f"{report['precision']:.2%}")
+            recall.metric("Vehicle recall", f"{report['recall']:.2%}")
+            if report.get("scope"):
+                st.caption(report["scope"])
+    with suppression:
+        if per_pair_path is not None and per_pair_path.is_file():
+            rows = pd.read_csv(per_pair_path)
+            robust = rows.loc[rows["variant"] == "robust"]
+            if not robust.empty:
+                means = robust.groupby(["dataset", "detector"], as_index=False)["n_suppressed"].mean()
+                means["dataset"] = means["dataset"].replace(DATASET_NAMES)
+                means["detector"] = means["detector"].str.upper()
+                st.caption("Robust suppression on the test split, across all Transient Objects.")
+                st.dataframe(means.rename(columns={
+                    "dataset": "Dataset",
+                    "detector": LABELS["detector"],
+                    "n_suppressed": "Mean Suppressed Regions per Image Pair",
+                }), hide_index=True, width="stretch")
+                return
+        st.info("No saved Robust suppression results for this run.")
+
+
+_show_detector_results(root / "detector" / "vehicle.json",
+                       directory / "per_pair.csv" if selected_run else None)

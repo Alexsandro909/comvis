@@ -2,8 +2,20 @@ import cv2
 import numpy as np
 import pytest
 
-from streetchange import Params, TransientBox, TransientKind, Variant, analyze, default_transient_detector
+from streetchange import (
+    ChangeRegion, Params, SuppressedRegion, TransientBox, TransientKind,
+    Variant, analyze, default_transient_detector,
+)
 from tests.synth import paste_square, textured_scene, warp
+
+
+@pytest.mark.parametrize("reason,label", [
+    (TransientKind.VEHICLE, "suppressed: vehicle"),
+    (TransientKind.PERSON, "suppressed: person"),
+])
+def test_suppressed_region_label(reason, label):
+    region = ChangeRegion((0, 0, 1, 1), 1, 1.0, np.ones((1, 1), dtype=bool))
+    assert SuppressedRegion(region, reason).label == label
 
 
 @pytest.mark.parametrize("before_kinds,after_kinds", [

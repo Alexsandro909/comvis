@@ -43,6 +43,10 @@ class SuppressedRegion:
     region: ChangeRegion
     reason: TransientKind
 
+    @property
+    def label(self) -> str:
+        return f"suppressed: {self.reason.value}"
+
 
 @dataclass(frozen=True)
 class TransientBox:
