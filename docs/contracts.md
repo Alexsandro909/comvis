@@ -93,6 +93,7 @@ def analyze(before: np.ndarray, after: np.ndarray, *,
             detector: FeatureDetector = FeatureDetector.SIFT,
             params: Params | None = None,                     # None -> load_params(variant)
             transient_detector: TransientObjectDetector | None = None,
+            homography: np.ndarray | None = None,             # experiments only: fixed After->Before H
             ) -> Analysis
 ```
 
@@ -101,6 +102,7 @@ Rules for `analyze`:
 - **Working resolution**: the Before is resized so its long side is `params.working_long_side` (1024); the After is resized to the Before's working (W, H). Every Analysis field is in working Before coordinates; `scale` maps back to the original photo (`map_bbox(bbox, scale)` helper).
 - **Registration** (Plain, Robust): on any failure (too few matches, no homography), use the identity homography with `inlier_count=0`, `inlier_ratio=0.0`, and set `low_confidence=True`. **Low Confidence** when `inlier_count < params.min_inliers` or `overlap < params.min_overlap`. Low Confidence never removes Change Regions.
 - **Valid region**: warped-After coverage eroded by `params.border_erode_px`. Change pixels outside it are dropped before regions are extracted, so warp borders never become Change Regions.
+- **Fixed homography** (experiments only): when `homography` is given for Plain or Robust, feature Registration is skipped and that 3x3 After→Before homography in working coordinates is used (typically `analysis.registration.homography` from an unperturbed run). `RegistrationQuality` then reports `inlier_count=0`, `inlier_ratio=0.0`, the real `overlap`, the given homography, and `low_confidence` uses overlap only. Ignored for Baseline. The app never passes it.
 - **Transient Objects**: `transient_detector=None` means no suppression. It is ignored for Baseline and Plain. Detection runs on `before` and on `warped_after`. A Change Region with at least `params.suppress_overlap` (0.5) of its area inside any single box becomes a Suppressed Region; when several boxes qualify, the reason comes from the box covering most of it. Detectors never create Change Regions. The app and the evaluation run pass `default_transient_detector()` for Robust; tests pass fakes.
 
 ### Params
