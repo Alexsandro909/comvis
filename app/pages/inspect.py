@@ -3,24 +3,63 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from streetchange import FeatureDetector, Variant, analyze, load_photo, map_bbox
+from streetchange import FeatureDetector, Variant, analyze, load_photo, map_bbox, score
+from streetchange.datasets import available_datasets, list_pairs, load_pair
+
+
+def _select_image_pair():
+    datasets = available_datasets()
+    source = "Upload photographs"
+    if datasets:
+        source = st.radio("Image Pair source", [source, "Dataset pair"], horizontal=True)
+    if source == "Dataset pair":
+        dataset = st.selectbox("Dataset", datasets)
+        try:
+            pairs_by_split = {
+                split: pairs for split in ("dev", "test", "train")
+                if (pairs := list_pairs(dataset, split))
+            }
+            if not pairs_by_split:
+                st.info("This dataset has no prepared Image Pairs.")
+                st.stop()
+            split = st.selectbox("Split", list(pairs_by_split))
+            pair_id = st.selectbox("Image Pair", pairs_by_split[split], index=None)
+            if pair_id is None:
+                st.stop()
+            pair = load_pair(dataset, pair_id)
+        except (OSError, ValueError) as error:
+            st.error(f"Could not load the prepared dataset. {error}")
+            st.stop()
+        return pair.before, pair.after, pair
+
+    before_column, after_column = st.columns(2)
+    with before_column:
+        before_upload = st.file_uploader("Before photograph", type=["jpg", "jpeg", "png"], key="before_photo")
+    with after_column:
+        after_upload = st.file_uploader("After photograph", type=["jpg", "jpeg", "png"], key="after_photo")
+    if before_upload is None or after_upload is None:
+        st.stop()
+    try:
+        return load_photo(before_upload), load_photo(after_upload), None
+    except (OSError, ValueError):
+        st.error("Could not read the Image Pair. Upload valid JPEG or PNG photographs.")
+        st.stop()
+
+
+def _show_dataset_scores(result, pair):
+    height, width = result.mask.shape
+    size = (width, height)
+    gt = cv2.resize(pair.gt.astype(np.uint8), size, interpolation=cv2.INTER_NEAREST) != 0
+    valid = cv2.resize(pair.valid.astype(np.uint8), size, interpolation=cv2.INTER_NEAREST) != 0
+    scores = score(result, gt, valid)
+    metrics = [("Precision", scores.precision), ("Recall", scores.recall), ("F1", scores.f1), ("IoU", scores.iou)]
+    for column, (label, value) in zip(st.columns(len(metrics)), metrics):
+        column.metric(label, f"{value:.3f}")
+    if pair.dataset == "vlcmucd":
+        st.caption("VL-CMU-CD ground truth includes vehicles and people as changes.")
 
 st.title("Inspect")
-before_column, after_column = st.columns(2)
-with before_column:
-    before_upload = st.file_uploader("Before photograph", type=["jpg", "jpeg", "png"], key="before_photo")
-with after_column:
-    after_upload = st.file_uploader("After photograph", type=["jpg", "jpeg", "png"], key="after_photo")
-
-if before_upload is None or after_upload is None:
-    st.stop()
-
-try:
-    before = load_photo(before_upload)
-    after = load_photo(after_upload)
-except (OSError, ValueError):
-    st.error("Could not read the Image Pair. Upload valid JPEG or PNG photographs.")
-    st.stop()
+before, after, dataset_pair = _select_image_pair()
 
 # Analysis controls apply to both uploaded and dataset Image Pairs.
 variant_column, detector_column = st.columns(2)
@@ -64,11 +103,16 @@ for rank, region in enumerate(result.regions, start=1):
         "Score": region.score,
     })
 
-overlay_column, mask_column = st.columns(2)
+columns = st.columns(2 if dataset_pair is None else 3)
+overlay_column, mask_column = columns[:2]
 with overlay_column:
     st.image(overlay, channels="BGR", caption="Change Regions on the Before", width="stretch")
-with mask_column:
-    st.image(mask * 255, caption="Binary mask", width="stretch")
+if dataset_pair is None:
+    mask_column.image(mask * 255, caption="Binary mask", width="stretch")
+else:
+    mask_column.image(mask * 255, caption="Prediction", width="stretch")
+    columns[2].image(dataset_pair.gt.astype(np.uint8) * 255, caption="Ground truth", width="stretch")
+    _show_dataset_scores(result, dataset_pair)
 
 st.subheader("Change Regions")
 if rows:
