@@ -145,3 +145,16 @@ def test_robust_reports_a_new_textured_square_as_appeared():
     square_region = max(result.regions, key=lambda region: region.area)
     np.testing.assert_allclose(square_region.bbox, (230, 180, 60, 60), atol=3)
     assert square_region.direction == Direction.APPEARED
+
+
+def test_robust_keeps_a_real_square_after_global_darkening():
+    before = textured_scene(320, 240)
+    before[75:165, 115:205, 0] = 53
+    changed = paste_square(before, 130, 90, 60, (53, 165, 215))
+    after = adjust_brightness(changed, offset=-50)
+
+    result = analyze(before, after, homography=np.eye(3), params=Params(working_long_side=320))
+
+    assert len(result.regions) == 1
+    np.testing.assert_allclose(result.regions[0].bbox, (130, 90, 60, 60), atol=3)
+    assert result.mask[95:145, 135:185].mean() > 0.5

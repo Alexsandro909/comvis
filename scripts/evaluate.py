@@ -6,6 +6,7 @@ from contextlib import ExitStack
 import csv
 from datetime import datetime, timezone
 import json
+import random
 from pathlib import Path
 from statistics import fmean
 from tempfile import TemporaryDirectory
@@ -20,7 +21,15 @@ from streetchange.datasets import available_datasets, list_pairs, load_pair
 from streetchange.params import tuning_metadata
 from streetchange.paths import results_dir
 from streetchange.geometric_experiment import COLUMNS as GEOMETRIC_COLUMNS, MAGNITUDES, evaluate_view, sample_pairs
+from streetchange.perturb import photometric
 
+
+PHOTOMETRIC_STRENGTHS = (0, 0.25, 0.5, 0.75, 1.0)
+PHOTOMETRIC_KINDS = ("brightness", "gamma", "shadow")
+PHOTOMETRIC_COLUMNS = (
+    "dataset", "variant", "detector", "kind", "strength", "pair_id",
+    "precision", "recall", "f1", "iou",
+)
 
 METRICS = ("precision", "recall", "f1", "iou", "hit_rate")
 PER_PAIR_COLUMNS = (
@@ -86,6 +95,59 @@ def _write_csv(path, columns, rows):
         writer = csv.DictWriter(file, fieldnames=columns)
         writer.writeheader()
         writer.writerows(rows)
+
+
+def _photometric_pair_rows(pair, seed, combinations, params, transient_detector):
+    controls = {}
+    settings = {
+        (variant, detector): dict(
+            variant=variant, detector=detector, params=params[variant],
+            transient_detector=transient_detector if variant == Variant.ROBUST else None,
+        )
+        for variant, detector in combinations
+    }
+    for key, kwargs in settings.items():
+        control = analyze(pair.before, pair.after, **kwargs)
+        homography = control.registration.homography if control.registration is not None else None
+        controls[key] = _pair_row(pair, control), homography
+
+    for kind in PHOTOMETRIC_KINDS:
+        for strength in PHOTOMETRIC_STRENGTHS:
+            after = photometric(pair.after, kind, strength, seed=seed) if strength else pair.after
+            for key, kwargs in settings.items():
+                row, homography = controls[key]
+                if strength:
+                    analysis = analyze(pair.before, after, homography=homography, **kwargs)
+                    row = _pair_row(pair, analysis)
+                values = {**row, "kind": kind, "strength": strength}
+                yield {column: values[column] for column in PHOTOMETRIC_COLUMNS}
+
+
+def _photometric_results(pairs, manifest, params, transient_detector, sample_size, orb):
+    seed = 0
+    samples = {
+        dataset: random.Random(seed).sample(ids, min(sample_size, len(ids)))
+        for dataset, ids in pairs.items() if ids
+    }
+    combinations = [(variant, FeatureDetector.SIFT) for variant in Variant]
+    if orb:
+        combinations.extend((variant, FeatureDetector.ORB) for variant in (Variant.PLAIN, Variant.ROBUST))
+
+    rows = []
+    for dataset, pair_ids in samples.items():
+        for index, pair_id in enumerate(pair_ids):
+            print(f"Photometric experiment: {dataset}/{pair_id}", flush=True)
+            pair = load_pair(dataset, pair_id)
+            rows.extend(_photometric_pair_rows(pair, index, combinations, params, transient_detector))
+
+    provenance = {
+        "created": manifest["created"], "split": manifest["split"],
+        "datasets": {dataset: len(ids) for dataset, ids in samples.items()},
+        "n_pairs": sum(map(len, samples.values())), "strengths": PHOTOMETRIC_STRENGTHS,
+        "registration": "fixed",
+        "seed": seed, "sample_size_per_dataset": sample_size, "orb": orb,
+    }
+    return rows, provenance
 
 
 def _display_photo(photo):
@@ -196,7 +258,12 @@ def main():
         "--out", type=Path,
         help="Results root containing the eval and synthetic folders (default: results)",
     )
+    parser.add_argument("--skip-photometric", action="store_true", help="Skip the photometric experiment")
+    parser.add_argument("--photometric-sample", type=int, default=20, help="Test Image Pairs sampled per dataset")
+    parser.add_argument("--skip-photometric-orb", action="store_true", help="Skip ORB in the photometric experiment")
     args = parser.parse_args()
+    if args.photometric_sample < 1:
+        parser.error("--photometric-sample must be positive")
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be a positive integer")
     if args.worst_count < 1:
@@ -286,6 +353,12 @@ def main():
         if not sample:
             print("No dev Image Pairs available for the geometric experiment", flush=True)
 
+    photometric_rows = []
+    if not args.skip_photometric:
+        photometric_rows, photometric_provenance = _photometric_results(
+            pairs, manifest, params, transient_detector, args.photometric_sample, not args.skip_photometric_orb,
+        )
+
     directory.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
         staging = Path(stack.enter_context(TemporaryDirectory(dir=directory)))
@@ -294,10 +367,12 @@ def main():
         (staging / "run.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         _write_csv(staging / "per_pair.csv", PER_PAIR_COLUMNS, rows)
         _write_csv(staging / "summary.csv", SUMMARY_COLUMNS, map(_summary_row, groups.values()))
-        if geometric_rows:
+        synthetic_files = []
+        if geometric_rows or photometric_rows:
             synthetic.mkdir(parents=True, exist_ok=True)
-            geometric_staging = Path(stack.enter_context(TemporaryDirectory(dir=synthetic)))
-            _write_csv(geometric_staging / "geometric.csv", GEOMETRIC_COLUMNS, geometric_rows)
+            synthetic_staging = Path(stack.enter_context(TemporaryDirectory(dir=synthetic)))
+        if geometric_rows:
+            _write_csv(synthetic_staging / "geometric.csv", GEOMETRIC_COLUMNS, geometric_rows)
             counts = {dataset: sum(d == dataset for d, _ in sample) for dataset in selected}
             provenance = {
                 "created": created,
@@ -308,17 +383,25 @@ def main():
                 "sample_size_per_dataset": args.geometric_sample_size,
                 "seed": 0,
             }
-            (geometric_staging / "geometric.json").write_text(
+            (synthetic_staging / "geometric.json").write_text(
                 json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
+            synthetic_files.extend(("geometric.csv", "geometric.json"))
+        if photometric_rows:
+            _write_csv(synthetic_staging / "photometric.csv", PHOTOMETRIC_COLUMNS, photometric_rows)
+            (synthetic_staging / "photometric.json").write_text(
+                json.dumps(photometric_provenance, indent=2) + "\n", encoding="utf-8")
+            synthetic_files.extend(("photometric.csv", "photometric.json"))
+
         _publish_worst(worst_staging, worst)
-        for name in ("per_pair.csv", "summary.csv", "run.json"):
+        for name in ("per_pair.csv", "summary.csv"):
+
             (staging / name).replace(directory / name)
-        if geometric_rows:
-            for name in ("geometric.csv", "geometric.json"):
-                (geometric_staging / name).replace(synthetic / name)
-        else:
+        for name in synthetic_files:
+            (synthetic_staging / name).replace(synthetic / name)
+        if not geometric_rows:
             for name in ("geometric.json", "geometric.csv"):
                 (synthetic / name).unlink(missing_ok=True)
+        (staging / "run.json").replace(directory / "run.json")
     print(f"Saved {len(rows)} results to {directory} in {perf_counter() - start:.2f} s", flush=True)
     if geometric_rows:
         print(f"Saved geometric results to {synthetic}", flush=True)

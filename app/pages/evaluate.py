@@ -25,6 +25,46 @@ LABELS = {
 DATASET_NAMES = {"vlcmucd": "VL-CMU-CD", "pscd": "PSCD"}
 
 
+def show_photometric(path, run):
+    st.subheader("Photometric Nuisance")
+    try:
+        provenance = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+        matches = (
+            bool(run.get("created"))
+            and provenance.get("created") == run["created"]
+            and provenance.get("split") == run.get("split") == "test"
+            and isinstance(provenance.get("datasets"), dict)
+            and set(provenance["datasets"]) == set(run.get("datasets", []))
+            and provenance.get("n_pairs", 0) > 0
+            and bool(provenance.get("strengths"))
+        )
+    except (OSError, ValueError, AttributeError, TypeError):
+        matches = False
+    if not matches or not path.is_file():
+        st.info("No saved photometric experiment for this run. Run `uv run python scripts/evaluate.py` to generate it.")
+        return
+
+    curves = pd.read_csv(path)
+    method = "The Nuisance is applied to the After."
+    if provenance.get("registration") == "fixed":
+        method += " For Plain and Robust, Registration is held fixed at the unperturbed alignment."
+    st.caption(method)
+    for (dataset, kind), rows in curves.groupby(["dataset", "kind"], sort=False):
+        st.markdown(f"**{DATASET_NAMES.get(dataset, dataset)}: {kind.capitalize()}**")
+        count = provenance["datasets"][dataset]
+        unit = "Image Pair" if count == 1 else "Image Pairs"
+        caption = f"Mean F1 over {count} test {unit}."
+        if dataset == "vlcmucd":
+            caption += " VL-CMU-CD ground truth counts vehicles as changes."
+        st.caption(caption)
+        rows = rows.copy()
+        variants = rows["variant"].str.capitalize()
+        detector = rows["detector"]
+        rows["Pipeline Variant"] = variants.where(detector == "none", variants + " (" + detector.str.upper() + ")")
+        chart = rows.groupby(["strength", "Pipeline Variant"])["f1"].mean().unstack()
+        st.line_chart(chart, x_label="Strength", y_label="Mean F1")
+
+
 st.title("Evaluate")
 root = results_dir()
 selected_run = None
@@ -36,6 +76,7 @@ saved_runs = {
     )
     if (directory / "summary.csv").is_file()
 }
+run = {}
 if not saved_runs:
     st.info("No saved evaluation results. Run `uv run python scripts/evaluate.py` to evaluate test Image Pairs.")
 else:
@@ -118,6 +159,10 @@ else:
             fig = px.line(means, x="magnitude", y=metric, color="detector", markers=True,
                           labels={"magnitude": "Magnitude", metric: label, "detector": "Feature detector"})
             st.plotly_chart(fig, width="stretch")
+
+
+synthetic_folder = "synthetic-partial" if selected_run == "eval-partial" else "synthetic"
+show_photometric(root / synthetic_folder / "photometric.csv", run)
 
 
 WORST_IMAGES = {
