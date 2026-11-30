@@ -180,10 +180,17 @@ results/synthetic/geometric.json   provenance sidecar: {"created" (= run.json cr
 results/synthetic/photometric.json same sidecar pattern for photometric.csv
 results/synthetic-partial/ ...     synthetic output of --limit / --dataset runs
 results/synthetic/photometric.csv  dataset,variant,detector,kind,strength,pair_id,precision,recall,f1,iou
-results/detector/vehicle.json      {"split": "dev", "precision", "recall", "n_positive", "n_negative", ...}
+results/detector/vehicle.json      {"split": "dev", "precision", "recall", "n_positive", "n_negative", "scope", ...}
+                                   (threshold chosen on a train calibration slice; dev measured once at it)
 results/worst/<dataset>/<variant>-<detector>/<rank>_<pair_id>/
-                                   before.png after.png gt.png prediction.png info.json
+                                   before.png after.png gt.png prediction.png suppressed.png info.json
+                                   info.json: {"rank", "pair_id", "f1", "created" (= run.json created),
+                                   "suppressed_reasons": ["person" | "vehicle", ...], ...}
+results/worst-partial/ ...         worst-case output of --limit / --dataset runs
 ```
+
+- run.json also carries `worst_count` (examples kept per dataset × variant × detector). Evaluate shows a worst-case example only when its `created` matches run.json; a rerun replaces the previous examples instead of adding to them.
+- Suppressed Region labels are exactly `suppressed: person` / `suppressed: vehicle` (`SuppressedRegion.label`) in Inspect and in saved overlays.
 
 - `detector` is `"none"` for Baseline. Summary metrics are means over Image Pairs (`hit_rate` ignores pairs where it is None).
 - Models: `models/vehicle_hog_svm.joblib`.
