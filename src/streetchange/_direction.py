@@ -7,8 +7,8 @@ from .types import Direction
 
 
 def classify_directions(regions, before, after, params):
-    edges_before = cv2.Canny(cv2.cvtColor(before, cv2.COLOR_BGR2GRAY), params.direction_canny_low, params.direction_canny_high)
-    edges_after = cv2.Canny(cv2.cvtColor(after, cv2.COLOR_BGR2GRAY), params.direction_canny_low, params.direction_canny_high)
+    edges_before = cv2.Canny(cv2.GaussianBlur(cv2.cvtColor(before, cv2.COLOR_BGR2GRAY), (5, 5), 0), params.direction_canny_low, params.direction_canny_high)
+    edges_after = cv2.Canny(cv2.GaussianBlur(cv2.cvtColor(after, cv2.COLOR_BGR2GRAY), (5, 5), 0), params.direction_canny_low, params.direction_canny_high)
     classified = []
     for region in regions:
         x, y, w, h = region.bbox
@@ -23,3 +23,4 @@ def classify_directions(regions, before, after, params):
             direction = Direction.MODIFIED
         classified.append(replace(region, direction=direction))
     return classified
+
