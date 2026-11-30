@@ -25,7 +25,10 @@ class _PeopleDetector:
                 scores.append(float(weight))
         if not clipped:
             return []
-        indices = cv2.dnn.NMSBoxes(clipped, scores, -1e10, 0.4)
+        # NMS uses a strict score cutoff. Shift scores to keep every HOG result
+        # eligible, while preserving their order and the original reported scores.
+        offset = max(0.0, 1.0 - min(scores))
+        indices = cv2.dnn.NMSBoxes(clipped, [score + offset for score in scores], 0.0, 0.4)
         return [TransientBox(tuple(clipped[int(i)]), TransientKind.PERSON, scores[int(i)])
                 for i in indices.flatten()]
 

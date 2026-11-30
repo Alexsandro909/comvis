@@ -95,8 +95,15 @@ if st.toggle("Show Suppressed Regions", value=False):
     for item in result.suppressed:
         x, y, w, h = map_bbox(item.region.bbox, result.scale, original_size=(width, height))
         cv2.rectangle(overlay, (x, y), (min(width - 1, x + w - 1), min(height - 1, y + h - 1)), (128, 128, 128), 2)
-        cv2.putText(overlay, f"suppressed: {item.reason.value}", (x, max(12, y - 4)),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (128, 128, 128), 1, cv2.LINE_AA)
+        label = f"suppressed: {item.reason.value}"
+        font, font_scale = cv2.FONT_HERSHEY_SIMPLEX, 0.5
+        (text_width, text_height), baseline = cv2.getTextSize(label, font, font_scale, 1)
+        if text_width >= width or text_height + baseline >= height:
+            font_scale *= min((width - 1) / text_width, (height - 1) / (text_height + baseline))
+            (text_width, text_height), baseline = cv2.getTextSize(label, font, font_scale, 1)
+        label_x = max(0, min(x, width - text_width))
+        label_y = max(text_height, min(y - 4, height - baseline - 1))
+        cv2.putText(overlay, label, (label_x, label_y), font, font_scale, (128, 128, 128), 1, cv2.LINE_AA)
 rows = []
 for rank, region in enumerate(result.regions, start=1):
     x, y, box_width, box_height = map_bbox(region.bbox, result.scale, original_size=(width, height))
