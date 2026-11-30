@@ -21,37 +21,44 @@ def classify_directions(
     edges_after = _edges(after, params)
     # Gaussian blur, the Canny gradient, and non-maximum suppression
     # can read across an invalid boundary. The image frame is valid.
-    radius = params.direction_blur_ksize // 2 + 2
+    ring = params.direction_ring_px
+    ring_kernel = np.ones((2 * ring + 1, 2 * ring + 1), np.uint8)
+    radius = params.direction_blur_ksize // 2 + ring + 2
     kernel = np.ones((2 * radius + 1, 2 * radius + 1), np.uint8)
     safe = cv2.erode(
         valid.astype(np.uint8), kernel, borderType=cv2.BORDER_CONSTANT, borderValue=1
     ).astype(bool)
 
+    height, width = valid.shape
     classified = []
     for region in regions:
-        x, y, width, height = region.bbox
-        crop = np.s_[y:y + height, x:x + width]
-        sample = region.mask & safe[crop]
-        sample_size = np.count_nonzero(sample)
-        before_count = np.count_nonzero(edges_before[crop][sample])
-        after_count = np.count_nonzero(edges_after[crop][sample])
+        x, y, box_width, box_height = region.bbox
+        left, top = max(0, x - ring), max(0, y - ring)
+        right, bottom = min(width, x + box_width + ring), min(height, y + box_height + ring)
+        crop = np.s_[top:bottom, left:right]
+        local_mask = np.zeros((bottom - top, right - left), dtype=np.uint8)
+        local_mask[y - top:y - top + box_height, x - left:x - left + box_width] = region.mask
+        sample = cv2.dilate(local_mask, ring_kernel).astype(bool) & safe[crop]
 
         direction = Direction.MODIFIED
-        if sample_size and abs(after_count - before_count) >= params.direction_min_edge_pixels:
-            before_density = before_count / sample_size
-            after_density = after_count / sample_size
-            if max(before_density, after_density) >= params.direction_structure_floor:
-                if after_density > params.direction_edge_ratio * before_density:
-                    direction = Direction.APPEARED
-                elif before_density > params.direction_edge_ratio * after_density:
-                    direction = Direction.DISAPPEARED
+        if np.count_nonzero(sample) >= max(1, params.direction_min_pixels):
+            before_density = np.mean(edges_before[crop][sample])
+            after_density = np.mean(edges_after[crop][sample])
+            if _less_structure(before_density, after_density, params):
+                direction = Direction.APPEARED
+            elif _less_structure(after_density, before_density, params):
+                direction = Direction.DISAPPEARED
 
         classified.append(replace(region, direction=direction))
     return classified
+
+
+def _less_structure(first: float, second: float, params: Params) -> bool:
+    return first < params.direction_floor <= second or first < params.direction_ratio * second
 
 
 def _edges(image: np.ndarray, params: Params) -> np.ndarray:
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     kernel_size = params.direction_blur_ksize
     smoothed = cv2.GaussianBlur(gray, (kernel_size, kernel_size), 0)
-    return cv2.Canny(smoothed, params.direction_canny_low, params.direction_canny_high)
+    return cv2.Canny(smoothed, params.direction_canny_low, params.direction_canny_high) != 0

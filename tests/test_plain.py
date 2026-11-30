@@ -107,7 +107,7 @@ def test_analysis_drops_small_and_thin_regions_from_the_mask(variant):
 def test_plain_direction_uses_warped_after(detector):
     before = textured_scene()
     # The square and its translated position both lie on plain background.
-    before[125:290, 145:390] = 30
+    before[125:290, 145:460] = 30
     changed = paste_square(before, 280, 180, 60, (150, 150, 150))
     changed[185:235, 285:335:8] = 255
     homography = np.array([[1.0, 0, 95], [0, 1.0, -24], [0, 0, 1.0]])
@@ -128,15 +128,16 @@ def test_plain_direction_ignores_invalid_boundary(detector):
     before = textured_scene()
     before[:, :180] = 30
     changed = before.copy()
-    # The bright band crosses the warp boundary and fades into its background.
-    # Filling outside the valid region introduces the only hard step in the band.
-    brightness = 30 + 150 * np.clip((155 - np.arange(180)) / 40, 0, 1)
+    # A smooth brightness transition crosses the overlap margin.
+    columns = np.arange(180)
+    rise = 60 + 150 / (1 + np.exp(-(columns - 46) / 2.5))
+    brightness = 30 + rise * np.clip((155 - columns) / 40, 0, 1)
     changed[:, :180] = brightness.astype(np.uint8)[None, :, None]
     homography = np.array([[1.0, 0, 38], [0, 1.0, 0], [0, 0, 1.0]])
     after = warp(changed, homography)
 
     result = analyze(before, after, variant=Variant.PLAIN, detector=detector,
-                     params=Params(working_long_side=640, direction_structure_floor=0.002))
+                     params=Params(working_long_side=640, direction_canny_high=100))
 
     assert not result.low_confidence
     assert len(result.regions) == 1

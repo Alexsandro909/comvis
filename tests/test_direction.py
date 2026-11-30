@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from streetchange import Direction, Params, Variant, analyze
 from tests.synth import paste_square
@@ -29,30 +30,33 @@ def test_square_modified():
     assert result.regions[0].direction == Direction.MODIFIED
 
 
-def test_striped_square_is_modified_in_both_orders():
+@pytest.mark.parametrize("reverse", [False, True])
+def test_striped_square_is_modified_in_both_orders(reverse):
     blank = np.zeros((128, 128, 3), dtype=np.uint8)
     solid = paste_square(blank, 30, 30, 60, (60, 60, 60))
-    striped = paste_square(blank, 30, 30, 60, (150, 150, 150))
-    for x in range(34, 90, 8):
+    striped = paste_square(blank, 30, 30, 60, (180, 180, 180))
+    for x in range(34, 86, 12):
         striped[30:90, x:x + 3] = 255
-    for before, after in ((solid, striped), (striped, solid)):
-        result = analyze(before, after, variant=Variant.BASELINE, params=Params(working_long_side=128))
-        assert len(result.regions) == 1
-        assert result.regions[0].direction == Direction.MODIFIED
+    before, after = (striped, solid) if reverse else (solid, striped)
+    # The threshold puts the square's faint outline just outside the Change Region.
+    params = Params(working_long_side=128, diff_threshold=70)
+    result = analyze(before, after, variant=Variant.BASELINE, params=params)
+    assert len(result.regions) == 1
+    assert result.regions[0].direction == Direction.MODIFIED
 
 
-
-def test_large_sparse_square_appears_and_disappears():
+@pytest.mark.parametrize(("reverse", "expected"), [
+    (False, Direction.APPEARED),
+    (True, Direction.DISAPPEARED),
+])
+def test_large_sparse_square_appears_and_disappears(reverse, expected):
     blank = np.zeros((1024, 1024, 3), dtype=np.uint8)
     square = paste_square(blank, 300, 300, 350, (130, 130, 130))
     square[310:640, 460:480] = 240
-    for before, after, expected in (
-        (blank, square, Direction.APPEARED),
-        (square, blank, Direction.DISAPPEARED),
-    ):
-        result = analyze(before, after, variant=Variant.BASELINE)
-        assert len(result.regions) == 1
-        assert result.regions[0].direction == expected
+    before, after = (square, blank) if reverse else (blank, square)
+    result = analyze(before, after, variant=Variant.BASELINE)
+    assert len(result.regions) == 1
+    assert result.regions[0].direction == expected
 
 
 def test_strip_at_image_edge_appears():

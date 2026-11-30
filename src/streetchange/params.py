@@ -25,11 +25,12 @@ class Params:
     max_features: int = 2000
     min_region_area: int = 100
     direction_blur_ksize: int = 5
-    direction_structure_floor: float = 0.002
+    direction_floor: float = 0.002
     direction_canny_low: int = 50
     direction_canny_high: int = 150
-    direction_edge_ratio: float = 5.0
-    direction_min_edge_pixels: int = 5
+    direction_ratio: float = 0.25
+    direction_min_pixels: int = 50
+    direction_ring_px: int = 4
 
     def to_dict(self) -> dict[str, int | float]:
         return asdict(self)
