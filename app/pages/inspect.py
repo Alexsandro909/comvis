@@ -62,6 +62,7 @@ for rank, region in enumerate(result.regions, start=1):
         "Bounding box (x, y, w, h)": f"({x}, {y}, {box_width}, {box_height})",
         "Area (working px)": region.area,
         "Score": region.score,
+        "Direction": region.direction.value.title(),
     })
 
 overlay_column, mask_column = st.columns(2)
@@ -73,5 +74,15 @@ with mask_column:
 st.subheader("Change Regions")
 if rows:
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    for rank, region in enumerate(result.regions, start=1):
+        x, y, w, h = region.bbox
+        height, width = result.before.shape[:2]
+        left, top = max(0, x), max(0, y)
+        right, bottom = min(width, x + w), min(height, y + h)
+        st.markdown(f"**{rank}. {region.direction.value.title()}**")
+        before_crop, after_crop = st.columns(2)
+        before_crop.image(result.before[top:bottom, left:right], channels="BGR", caption="Before", width="stretch")
+        after_crop.image(result.warped_after[top:bottom, left:right], channels="BGR", caption="Warped After", width="stretch")
 else:
     st.info("No Change Regions found.")
+
