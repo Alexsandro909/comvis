@@ -34,6 +34,7 @@ class Params:
     robust_gradient_floor: float = 0.25
     robust_chroma_floor: float = 6.0
     robust_census_floor: int = 1
+    robust_min_votes: int = 2
     shadow_min_value_drop: float = 0.2
     shadow_hue_tolerance: int = 8
     shadow_saturation_tolerance: int = 24
