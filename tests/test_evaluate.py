@@ -8,6 +8,7 @@ import sys
 import cv2
 import numpy as np
 import pytest
+from streamlit.testing.v1 import AppTest
 
 from streetchange import Params
 
@@ -15,7 +16,7 @@ from streetchange import Params
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "evaluate.py"
 
 
-def test_evaluation_writes_test_split_scores_and_params(tmp_path):
+def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
     data = tmp_path / "data"
     prepared = data / "prepared" / "synthetic"
     for pair_id in ("a-changed", "b-unchanged"):
@@ -43,10 +44,10 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path):
     other.mkdir()
     (other / "split.json").write_text('{"not-selected": "dev"}', encoding="utf-8")
     tuned = {"working_long_side": 32, "blur_ksize": 1, "morph_ksize": 1}
+    provenance = {"dataset": ["synthetic"], "split": "dev", "created": "2026-01-02"}
     (tmp_path / "params").mkdir()
-    (tmp_path / "params" / "tuned.json").write_text(
-        json.dumps({"baseline": tuned}), encoding="utf-8"
-    )
+    tuned_path = tmp_path / "params" / "tuned.json"
+    tuned_path.write_text(json.dumps({"_meta": provenance, "baseline": tuned}), encoding="utf-8")
     results = tmp_path / "results"
 
     def run(*args):
@@ -117,6 +118,17 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path):
 
     run("--limit", "1", "--out", "custom-results")
     assert (tmp_path / "custom-results" / "eval-partial" / "summary.csv").is_file()
+
+    tuned_path.unlink()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("STREETCHANGE_RESULTS", str(results))
+    page = SCRIPT.parents[1] / "app" / "pages" / "evaluate.py"
+    app = AppTest.from_file(str(page)).run(timeout=15)
+    assert not app.exception
+    captions = {caption.value for caption in app.caption}
+    assert "Baseline: tuned on synthetic (dev split), created 2026-01-02." in captions
+    assert {"Plain: defaults.", "Robust: defaults."} <= captions
+    assert tuned_id in app.dataframe[0].value["Params ID"].values
 
 
 def test_partial_run_saves_geometric_results_from_dev(tmp_path):

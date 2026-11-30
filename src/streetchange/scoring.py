@@ -28,13 +28,7 @@ def score(
         regions = analysis.regions
     if regions is None:
         raise ValueError("regions are required for mask predictions")
-    tp = int(np.count_nonzero(pred & gt & valid))
-    fp = int(np.count_nonzero(pred & ~gt & valid))
-    fn = int(np.count_nonzero(~pred & gt & valid))
-    p = tp / (tp + fp) if tp + fp else float(fn == 0)
-    r = tp / (tp + fn) if tp + fn else float(fp == 0)
-    f1 = 2 * p * r / (p + r) if p + r else 0.0
-    iou = tp / (tp + fp + fn) if tp + fp + fn else 1.0
+    p, r, f1, iou, tp, fp, fn = _pixel_scores(pred, gt, valid)
     covered = np.zeros(pred.shape, bool)
     false_alarms = 0
     for region in regions:
@@ -53,6 +47,17 @@ def score(
     instances = np.unique(labels[annotated]).size
     hits = np.unique(labels[annotated & covered]).size
     return Scores(p, r, f1, iou, tp, fp, fn, hits / instances if instances else None, false_alarms)
+
+
+def _pixel_scores(pred, gt, valid):
+    tp = int(np.count_nonzero(pred & gt & valid))
+    fp = int(np.count_nonzero(pred & ~gt & valid))
+    fn = int(np.count_nonzero(~pred & gt & valid))
+    p = tp / (tp + fp) if tp + fp else float(fn == 0)
+    r = tp / (tp + fn) if tp + fn else float(fp == 0)
+    f1 = 2 * p * r / (p + r) if p + r else 0.0
+    iou = tp / (tp + fp + fn) if tp + fp + fn else 1.0
+    return p, r, f1, iou, tp, fp, fn
 
 
 def corner_error(

@@ -34,6 +34,7 @@ class Params:
     robust_gradient_floor: float = 0.25
     robust_chroma_floor: float = 6.0
     robust_census_floor: int = 1
+    robust_min_votes: int = 2
     shadow_min_value_drop: float = 0.2
     shadow_hue_tolerance: int = 8
     shadow_saturation_tolerance: int = 24
@@ -50,12 +51,30 @@ class Params:
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:8]
 
 
-def load_params(variant: Variant, path: str | Path = "params/tuned.json") -> Params:
+TUNED_PARAMS_PATH = Path("params/tuned.json")
+
+
+def _read_tuned_params(path):
     try:
         with Path(path).open(encoding="utf-8") as file:
             tuned = json.load(file)
     except FileNotFoundError:
-        return Params()
+        return {}
+    return tuned
+
+
+def load_params(variant: Variant, path: str | Path = "params/tuned.json") -> Params:
+    tuned = _read_tuned_params(path)
     return Params.from_dict(tuned.get(variant, {}))
+
+
+def tuning_metadata(params: dict[Variant, Params]) -> dict[Variant, dict | None]:
+    """Return provenance per matching variant, with None for a default set."""
+    tuned = _read_tuned_params(TUNED_PARAMS_PATH)
+    return {
+        variant: tuned.get("_meta", {}) if variant in tuned else None
+        for variant, value in params.items()
+        if Params.from_dict(tuned.get(variant, {})) == value
+    }
 
 
