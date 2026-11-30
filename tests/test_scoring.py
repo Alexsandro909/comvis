@@ -35,11 +35,24 @@ def test_regions_score_actual_pixels_inside_both_valid_masks():
         warped_after=np.zeros((3, 4, 3), np.uint8), mask=mask, valid=analysis_valid,
         regions=regions, low_confidence=False, scale=1, runtime_s=0, params=Params(),
     )
-    assert score(analysis, gt, valid) == Scores(0.5, 0.5, 0.5, 1 / 3, 1, 1, 1, 1.0, 1)
+    assert score(analysis, gt, valid) == Scores(0.5, 0.5, 0.5, 1 / 3, 1, 1, 1, 1.0, 0)
     labels = np.array([[10, 0, 0, 20], [0, 30, 0, 0], [0, 0, 0, 40]], np.uint16)
     assert score(analysis, gt, valid, gt_instances=labels).hit_rate == 0.5
     with pytest.raises(ValueError, match="shape"):
         score(analysis, gt, valid[:1])
+
+
+@pytest.mark.parametrize("use_instance_map", [False, True])
+def test_hit_rate_excludes_instances_without_valid_pixels(use_instance_map):
+    gt = np.array([[1, 0, 1]], bool)
+    labels = np.array([[10, 0, 20]]) if use_instance_map else None
+    regions = [ChangeRegion((0, 0, 1, 1), 1, 1, np.ones((1, 1), bool))]
+    pred = np.array([[1, 0, 0]], bool)
+    partly_valid = np.array([[1, 1, 0]], bool)
+    result = score(pred, gt, partly_valid, regions=regions, gt_instances=labels)
+    assert result.hit_rate == 1.0
+    result = score(pred, gt, np.zeros_like(gt), regions=regions, gt_instances=labels)
+    assert result.hit_rate is None
 
 
 def test_region_bounding_box_is_not_scored_as_coverage():

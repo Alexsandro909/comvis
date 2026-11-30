@@ -40,7 +40,7 @@ def score(
     for region in regions:
         x, y, w, h = region.bbox
         box = np.s_[y : y + h, x : x + w]
-        part = np.asarray(region.mask, bool) & valid[box]
+        part = np.asarray(region.mask, bool)
         covered[box] |= part
         false_alarms += int(not np.any(part & gt[box]))
     if gt_instances is None:

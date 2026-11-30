@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from streetchange import Variant, analyze, load_photo, map_bbox, score
+from streetchange import FeatureDetector, Variant, analyze, load_photo, map_bbox, score
 from streetchange.datasets import available_datasets, list_pairs, load_pair
 
 
@@ -46,26 +46,47 @@ def _select_image_pair():
         st.stop()
 
 
-def _show_dataset_scores(result, pair, prediction_column, gt_column):
+def _show_dataset_scores(result, pair):
     height, width = result.mask.shape
     size = (width, height)
     gt = cv2.resize(pair.gt.astype(np.uint8), size, interpolation=cv2.INTER_NEAREST) != 0
     valid = cv2.resize(pair.valid.astype(np.uint8), size, interpolation=cv2.INTER_NEAREST) != 0
     scores = score(result, gt, valid)
-    prediction_column.image(result.mask.astype(np.uint8) * 255, caption="Prediction", width="stretch")
-    gt_column.image(gt.astype(np.uint8) * 255, caption="Ground truth", width="stretch")
     metrics = [("Precision", scores.precision), ("Recall", scores.recall), ("F1", scores.f1), ("IoU", scores.iou)]
     for column, (label, value) in zip(st.columns(len(metrics)), metrics):
         column.metric(label, f"{value:.3f}")
     if pair.dataset == "vlcmucd":
         st.caption("VL-CMU-CD ground truth includes vehicles and people as changes.")
 
-
 st.title("Inspect")
 before, after, dataset_pair = _select_image_pair()
 
-result = analyze(before, after, variant=Variant.BASELINE)
-st.caption("Baseline Pipeline Variant")
+# Analysis controls apply to both uploaded and dataset Image Pairs.
+variant_column, detector_column = st.columns(2)
+with variant_column:
+    variant = st.selectbox("Pipeline Variant", [Variant.BASELINE, Variant.PLAIN],
+                           format_func=lambda value: value.value.title())
+with detector_column:
+    detector = st.selectbox("Feature detector", list(FeatureDetector),
+                            format_func=lambda value: value.value.upper(),
+                            disabled=variant == Variant.BASELINE)
+
+result = analyze(before, after, variant=variant, detector=detector)
+
+# Registration results
+if result.low_confidence:
+    st.warning("Low Confidence: Registration is weak. Review the alignment and Change Regions.")
+if result.registration is not None:
+    quality = result.registration
+    count_column, ratio_column, overlap_column = st.columns(3)
+    count_column.metric("Inlier count", quality.inlier_count)
+    ratio_column.metric("Inlier ratio", f"{quality.inlier_ratio:.1%}")
+    overlap_column.metric("Overlap", f"{quality.overlap:.1%}")
+    before_view, after_view = st.columns(2)
+    before_view.image(result.before, channels="BGR", caption="Before", width="stretch")
+    after_view.image(result.warped_after, channels="BGR", caption="Warped After", width="stretch")
+st.caption(f"Analysis runtime {result.runtime_s:.3f} s")
+
 overlay = before.copy()
 height, width = before.shape[:2]
 mask = cv2.resize(result.mask.astype(np.uint8), (width, height), interpolation=cv2.INTER_NEAREST)
@@ -89,7 +110,9 @@ with overlay_column:
 if dataset_pair is None:
     mask_column.image(mask * 255, caption="Binary mask", width="stretch")
 else:
-    _show_dataset_scores(result, dataset_pair, mask_column, columns[2])
+    mask_column.image(mask * 255, caption="Prediction", width="stretch")
+    columns[2].image(dataset_pair.gt.astype(np.uint8) * 255, caption="Ground truth", width="stretch")
+    _show_dataset_scores(result, dataset_pair)
 
 st.subheader("Change Regions")
 if rows:
