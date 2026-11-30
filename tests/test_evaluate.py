@@ -349,7 +349,7 @@ def test_evaluation_saves_lowest_f1_gallery_and_keeps_full_run(tmp_path):
 
     def run(*args):
         return subprocess.run(
-            [sys.executable, str(SCRIPT), "--skip-geometric", *args], cwd=tmp_path,
+            [sys.executable, str(SCRIPT), "--skip-geometric", "--skip-photometric", *args], cwd=tmp_path,
             env={**os.environ, "STREETCHANGE_DATA": str(tmp_path / "data"),
                  "STREETCHANGE_RESULTS": str(results)}, capture_output=True, text=True,
         )

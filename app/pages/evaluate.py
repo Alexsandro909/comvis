@@ -67,16 +67,6 @@ def show_photometric(path, run):
 
 st.title("Evaluate")
 root = results_dir()
-vehicle_report = root / "detector" / "vehicle.json"
-if vehicle_report.is_file():
-    vehicle = json.loads(vehicle_report.read_text(encoding="utf-8"))
-    st.subheader("Vehicle detector")
-    precision, recall = st.columns(2)
-    precision.metric("Precision", f"{vehicle['precision']:.1%}")
-    recall.metric("Recall", f"{vehicle['recall']:.1%}")
-    st.caption(f"PSCD {vehicle['split']} split at IoU ≥ 0.5. "
-               f"{vehicle['n_positive']:,} annotated vehicle instances.")
-
 selected_run = None
 saved_runs = {
     label: directory
@@ -244,11 +234,16 @@ def _show_detector_results(report_path, per_pair_path):
             st.info("No vehicle detector trained yet.")
         else:
             report = json.loads(report_path.read_text(encoding="utf-8"))
-            st.caption(f"{report['split'].capitalize()} split . "
-                       f"{report['n_positive']} positive, {report['n_negative']} negative")
+            scope = f"PSCD {report['split']} split"
+            if "n_views" in report:
+                scope += f" on {report['n_views']:,} Views"
+            if "iou_threshold" in report:
+                scope += f" at IoU ≥ {report['iou_threshold']:g}"
+            st.caption(f"{scope}. {report['n_positive']:,} annotated vehicle instances, "
+                       f"{report['n_negative']:,} vehicle-free Views.")
             precision, recall = st.columns(2)
-            precision.metric("Vehicle precision", f"{report['precision']:.1%}")
-            recall.metric("Vehicle recall", f"{report['recall']:.1%}")
+            precision.metric("Vehicle precision", f"{report['precision']:.2%}")
+            recall.metric("Vehicle recall", f"{report['recall']:.2%}")
     with suppression:
         if per_pair_path is not None and per_pair_path.is_file():
             rows = pd.read_csv(per_pair_path)

@@ -61,7 +61,8 @@ def test_evaluate_shows_dev_vehicle_reliability_beside_robust_test_suppression(t
     detector = results / "detector"
     detector.mkdir(parents=True)
     (detector / "vehicle.json").write_text(
-        '{"split":"dev","precision":0.75,"recall":0.5,"n_positive":8,"n_negative":16}'
+        '{"split":"dev","precision":0.0257298,"recall":0.0162449,"n_positive":6402,'
+        '"n_negative":144,"n_views":1200,"iou_threshold":0.5}'
     )
     evaluation = results / "eval"
     evaluation.mkdir()
@@ -78,9 +79,10 @@ def test_evaluate_shows_dev_vehicle_reliability_beside_robust_test_suppression(t
     app.run()
     assert not app.exception
     metrics = {item.label: item.value for item in app.metric}
-    assert metrics["Vehicle precision"] == "75.0%"
-    assert metrics["Vehicle recall"] == "50.0%"
-    assert any("Dev split" in item.value and "8 positive" in item.value for item in app.caption)
+    assert metrics["Vehicle precision"] == "2.57%"
+    assert metrics["Vehicle recall"] == "1.62%"
+    assert any("PSCD dev split" in item.value and "1,200 Views" in item.value
+               and "IoU ≥ 0.5" in item.value for item in app.caption)
     table = app.dataframe[-1].value
     assert table["Mean Suppressed Regions per Image Pair"].tolist() == [1.5]
     assert table["Feature detector"].tolist() == ["SIFT"]
