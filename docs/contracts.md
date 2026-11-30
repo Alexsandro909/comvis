@@ -166,7 +166,9 @@ All Views of one panorama pair (PSCD) and all pairs of one sequence (VL-CMU-CD) 
 ## Results layout (`results/`, read by Evaluate)
 
 ```
-results/eval/run.json              {"created", "split": "test", "datasets": [...], "params": {"<variant>": {..., "id": "<Params.id()>"}}}
+results/eval/run.json              {"created", "split": "test", "datasets": [...], "limit": null, "dataset_filter": null,
+                                    "params": {"<variant>": {..., "id": "<Params.id()>"}}}
+results/eval-partial/ ...          same three files for `--limit` / `--dataset` runs (limit / dataset_filter set)
 results/eval/per_pair.csv          dataset,pair_id,variant,detector,precision,recall,f1,iou,hit_rate,false_alarms,
                                    runtime_s,low_confidence,inlier_count,inlier_ratio,overlap,n_regions,n_suppressed,params_id
 results/eval/summary.csv           dataset,variant,detector,precision,recall,f1,iou,hit_rate,false_alarms_per_pair,
