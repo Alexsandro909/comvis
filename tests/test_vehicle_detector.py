@@ -83,7 +83,7 @@ def test_train_vehicle_detector_round_trip(tmp_path):
     assert report["n_train_random_negative"] == 8
 
 
-def test_evaluate_shows_saved_vehicle_precision_and_recall(tmp_path, monkeypatch):
+def test_evaluate_hides_vehicle_scores_without_a_selected_run(tmp_path, monkeypatch):
     from streamlit.testing.v1 import AppTest
 
     monkeypatch.setenv("STREETCHANGE_RESULTS", str(tmp_path))
@@ -98,9 +98,8 @@ def test_evaluate_shows_saved_vehicle_precision_and_recall(tmp_path, monkeypatch
     page = AppTest.from_file(str(page_path), default_timeout=30).run()
 
     assert not page.exception
-    assert {metric.label: metric.value for metric in page.metric} == {
-        "Vehicle precision": "62.50%", "Vehicle recall": "37.50%",
-    }
+    assert not page.metric
+
 
 
 def test_inspect_explains_missing_vehicle_model(tmp_path, monkeypatch):
