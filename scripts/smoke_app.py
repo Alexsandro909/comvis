@@ -50,7 +50,7 @@ def main() -> None:
     _check_page(app, "Inspect")
     images = len(app.image)
     rows = sum(len(table.value) for table in app.dataframe)
-    if images != 2 or rows != 1:
+    if images != 4 or rows != 1:
         raise RuntimeError(f"Inspect rendered {images} images and {rows} Change Regions.")
 
     with TemporaryDirectory() as results, patch.dict("os.environ", {"STREETCHANGE_RESULTS": results}):
@@ -102,3 +102,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

@@ -24,6 +24,12 @@ class Params:
     ransac_threshold_px: float = 3.0
     max_features: int = 2000
     min_region_area: int = 100
+    direction_blur_ksize: int = 5
+    direction_floor: float = 0.002
+    direction_canny_low: int = 50
+    direction_canny_high: int = 150
+    direction_min_pixels: int = 50
+    direction_ring_px: int = 4
     robust_search_radius: int = 2
     robust_gradient_floor: float = 0.25
     robust_chroma_floor: float = 6.0
@@ -51,3 +57,5 @@ def load_params(variant: Variant, path: str | Path = "params/tuned.json") -> Par
     except FileNotFoundError:
         return Params()
     return Params.from_dict(tuned.get(variant, {}))
+
+
