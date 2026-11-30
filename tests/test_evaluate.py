@@ -40,7 +40,7 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path):
 
     other = data / "prepared" / "other"
     other.mkdir()
-    (other / "split.json").write_text('{"not-selected": "test"}', encoding="utf-8")
+    (other / "split.json").write_text('{"not-selected": "dev"}', encoding="utf-8")
     tuned = {"working_long_side": 32, "blur_ksize": 1, "morph_ksize": 1}
     (tmp_path / "params").mkdir()
     (tmp_path / "params" / "tuned.json").write_text(
@@ -50,7 +50,7 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path):
 
     def run(*args):
         return subprocess.run(
-            [sys.executable, str(SCRIPT), "--dataset", "synthetic", *args],
+            [sys.executable, str(SCRIPT), *args],
             cwd=tmp_path,
             env={**os.environ, "STREETCHANGE_DATA": str(data), "STREETCHANGE_RESULTS": str(results)},
             capture_output=True,
@@ -58,8 +58,8 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path):
             check=True,
         )
 
-    def read_csv(name, columns):
-        with (results / "eval" / name).open(newline="", encoding="utf-8") as file:
+    def read_csv(name, columns, folder="eval"):
+        with (results / folder / name).open(newline="", encoding="utf-8") as file:
             reader = csv.DictReader(file)
             assert reader.fieldnames == columns.split()
             return list(reader)
@@ -72,10 +72,6 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path):
         "dataset variant detector precision recall f1 iou hit_rate false_alarms_per_pair "
         "mean_runtime_s low_confidence_rate n_pairs params_id"
     )
-
-    assert "1/1" in run("--limit", "1").stdout
-    limited = read_csv("per_pair.csv", per_pair_columns)
-    assert {row["pair_id"] for row in limited} == {"a-changed"}
 
     run()
     pairs = read_csv("per_pair.csv", per_pair_columns)
@@ -96,7 +92,27 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path):
     manifest = json.loads((results / "eval" / "run.json").read_text(encoding="utf-8"))
     tuned_id = Params.from_dict(tuned).id()
     assert manifest["split"] == "test"
+    assert manifest["limit"] is None
+    assert manifest["dataset_filter"] is None
     assert manifest["datasets"] == ["synthetic"]
     assert manifest["params"]["baseline"]["id"] == summary["params_id"] == tuned_id
     assert {row["params_id"] for row in baseline} == {tuned_id}
     assert manifest["params"]["plain"]["id"] == Params().id()
+
+    snapshot = {path.name: path.read_bytes() for path in (results / "eval").iterdir()}
+    for args, limit, dataset_filter, pair_ids in [
+        (("--limit", "1"), 1, None, {"a-changed"}),
+        (("--dataset", "synthetic"), None, "synthetic", {"a-changed", "b-unchanged"}),
+    ]:
+        assert f"{len(pair_ids)}/{len(pair_ids)}" in run(*args).stdout
+        partial = read_csv("per_pair.csv", per_pair_columns, "eval-partial")
+        assert {row["pair_id"] for row in partial} == pair_ids
+        partial_manifest = json.loads(
+            (results / "eval-partial" / "run.json").read_text(encoding="utf-8")
+        )
+        assert partial_manifest["limit"] == limit
+        assert partial_manifest["dataset_filter"] == dataset_filter
+        assert {path.name: path.read_bytes() for path in (results / "eval").iterdir()} == snapshot
+
+    run("--limit", "1", "--out", "custom-results")
+    assert (tmp_path / "custom-results" / "summary.csv").is_file()

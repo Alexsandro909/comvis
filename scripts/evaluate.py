@@ -5,6 +5,7 @@ from collections import defaultdict
 import csv
 from datetime import datetime, timezone
 import json
+from pathlib import Path
 from statistics import fmean
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -90,6 +91,10 @@ def main():
     datasets = available_datasets()
     parser.add_argument("--dataset", choices=datasets, help="Evaluate one prepared dataset")
     parser.add_argument("--limit", type=int, help="Maximum test Image Pairs per dataset")
+    parser.add_argument(
+        "--out", type=Path,
+        help="Output directory (default: results/eval for full runs, results/eval-partial for partial runs)",
+    )
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be a positive integer")
@@ -144,16 +149,21 @@ def main():
     manifest = {
         "created": created,
         "split": "test",
+        "limit": args.limit,
+        "dataset_filter": args.dataset,
         "datasets": [dataset for dataset, pair_ids in pairs.items() if pair_ids],
         "params": {
             variant: {**params[variant].to_dict(), "id": params[variant].id()}
             for variant, detectors in combinations.items() if detectors
         },
     }
-    directory = results_dir() / "eval"
+    partial = args.limit is not None or args.dataset is not None
+    directory = args.out if args.out is not None else results_dir() / (
+        "eval-partial" if partial else "eval"
+    )
     directory.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=directory) as staging:
-        staging = directory / staging
+        staging = Path(staging)
         (staging / "run.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         _write_csv(staging / "per_pair.csv", PER_PAIR_COLUMNS, rows)
         _write_csv(staging / "summary.csv", SUMMARY_COLUMNS, map(_summary_row, groups.values()))
