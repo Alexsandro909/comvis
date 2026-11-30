@@ -70,7 +70,7 @@ def test_other_variants_ignore_detector(variant):
     assert not result.suppressed
 
 
-def test_default_detector_clips_boxes_and_suppresses_overlapping_detections(monkeypatch):
+def test_default_detector_clips_boxes_and_suppresses_overlapping_detections(monkeypatch, tmp_path):
     class HOG:
         def setSVMDetector(self, detector):
             pass
@@ -79,6 +79,7 @@ def test_default_detector_clips_boxes_and_suppresses_overlapping_detections(monk
             return [(-4, 10, 64, 128), (0, 12, 60, 128), (90, 10, 40, 128)], [0.8, 0.5, 0.0]
 
     monkeypatch.setattr(cv2, "HOGDescriptor", HOG)
+    monkeypatch.setenv("STREETCHANGE_MODELS", str(tmp_path))
     boxes = default_transient_detector().detect(np.zeros((160, 120, 3), dtype=np.uint8))
 
     assert boxes == [
