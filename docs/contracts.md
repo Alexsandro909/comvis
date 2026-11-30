@@ -180,7 +180,7 @@ results/synthetic/geometric.json   provenance sidecar: {"created" (= run.json cr
 results/synthetic/photometric.json same sidecar pattern for photometric.csv
 results/synthetic-partial/ ...     synthetic output of --limit / --dataset runs
 results/synthetic/photometric.csv  dataset,variant,detector,kind,strength,pair_id,precision,recall,f1,iou
-results/detector/vehicle.json      {"split": "dev", "precision", "recall", "n_positive", "n_negative", "scope", ...}
+results/detector/vehicle.json      {"split": "dev", "precision", "recall", "n_positive", "n_negative", "scope", "model_sha256", ...}
                                    (threshold chosen on a train calibration slice; dev measured once at it)
 results/worst/<dataset>/<variant>-<detector>/<rank>_<pair_id>/
                                    before.png after.png gt.png prediction.png suppressed.png info.json
@@ -189,6 +189,8 @@ results/worst/<dataset>/<variant>-<detector>/<rank>_<pair_id>/
 results/worst-partial/ ...         worst-case output of --limit / --dataset runs
 ```
 
+- run.json also carries `vehicle_model`: {"loaded": bool, "sha256": str | null} (the vehicle model Robust used in that run). Evaluate shows vehicle precision/recall beside a run's suppression results only when `vehicle.json.model_sha256` equals `run.json.vehicle_model.sha256`; otherwise it says the report belongs to a different model, or that the run was people-only. Evaluate reads `results/` only, never `models/`.
+- Synthetic CSVs are shown only when a run.json exists and the sidecar's `created` matches it. Geometric results are shown per dataset (dataset taken from the CSV's `dataset` column, or derived from `pair_id`).
 - run.json also carries `worst_count` (examples kept per dataset × variant × detector). Evaluate shows a worst-case example only when its `created` matches run.json; a rerun replaces the previous examples instead of adding to them.
 - Suppressed Region labels are exactly `suppressed: person` / `suppressed: vehicle` (`SuppressedRegion.label`) in Inspect and in saved overlays.
 
