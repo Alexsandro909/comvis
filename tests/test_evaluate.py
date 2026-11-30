@@ -11,9 +11,63 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from streetchange import Params
+from tests.synth import paste_square, textured_scene, warp
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "evaluate.py"
+
+
+def test_photometric_uses_registration_from_the_unperturbed_pair(tmp_path, monkeypatch):
+    prepared = tmp_path / "data" / "prepared" / "vlcmucd"
+    directory = prepared / "pairs" / "bright-scene"
+    directory.mkdir(parents=True)
+    before = np.clip(textured_scene(320, 240).astype(np.int16) + 185, 195, 255).astype(np.uint8)
+    transform = np.array([[1., 0., 25], [0., 1., 0.], [0., 0., 1.]])
+    after = warp(paste_square(before, 140, 100, 45, (0, 0, 0)), transform)
+    gt = np.zeros(before.shape[:2], dtype=np.uint8)
+    gt[100:145, 140:185] = 255
+    for name, image in {"before": before, "after": after, "gt": gt, "valid": np.full_like(gt, 255)}.items():
+        assert cv2.imwrite(str(directory / f"{name}.png"), image)
+    (directory / "meta.json").write_text("{}", encoding="utf-8")
+    (prepared / "split.json").write_text('{"bright-scene": "test"}', encoding="utf-8")
+    params = tmp_path / "params"
+    params.mkdir()
+    (params / "tuned.json").write_text(json.dumps({
+        variant: {"working_long_side": 320, "diff_threshold": 80}
+        for variant in ("baseline", "plain", "robust")
+    }), encoding="utf-8")
+    results = tmp_path / "results"
+    subprocess.run([sys.executable, str(SCRIPT), "--skip-geometric"], cwd=tmp_path,
+                   env={**os.environ, "STREETCHANGE_DATA": str(tmp_path / "data"),
+                        "STREETCHANGE_RESULTS": str(results)}, check=True, capture_output=True)
+
+    with (results / "synthetic" / "photometric.csv").open(newline="", encoding="utf-8") as file:
+        scores = {row["detector"]: float(row["f1"]) for row in csv.DictReader(file)
+                  if row["variant"] == "plain" and row["kind"] == "brightness" and float(row["strength"]) == 1}
+    # Full brightening clips the background texture, leaving no features for fresh Registration.
+    assert set(scores) == {"orb", "sift"}
+    assert min(scores.values()) > 0.95
+
+    monkeypatch.setenv("STREETCHANGE_RESULTS", str(results))
+    page = SCRIPT.parents[1] / "app" / "pages" / "evaluate.py"
+    app = AppTest.from_file(str(page), default_timeout=30).run()
+    assert not app.exception
+    elements = list(app)
+    first_chart = next(i for i, item in enumerate(elements) if item.type == "vega_lite_chart")
+    assert any(item.type == "caption" and "counts vehicles as changes" in item.value
+               for item in elements[first_chart - 4:first_chart])
+    assert any(item.type == "caption" and "1 test Image Pair" in item.value
+               for item in elements[first_chart - 4:first_chart])
+    assert any("Registration is held fixed" in caption.value for caption in app.caption)
+
+    sidecar = results / "synthetic" / "photometric.json"
+    legacy = json.loads(sidecar.read_text(encoding="utf-8"))
+    legacy.pop("registration", None)
+    sidecar.write_text(json.dumps(legacy), encoding="utf-8")
+    app.run()
+    assert not app.exception
+    assert len(app.get("vega_lite_chart")) == 3
+    assert not any("Registration is held fixed" in caption.value for caption in app.caption)
 
 
 def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
@@ -44,20 +98,23 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
     other.mkdir()
     (other / "split.json").write_text('{"not-selected": "dev"}', encoding="utf-8")
     tuned = {"working_long_side": 32, "blur_ksize": 1, "morph_ksize": 1}
+    registered = {"working_long_side": 64}
     provenance = {"dataset": ["synthetic"], "split": "dev", "created": "2026-01-02"}
     (tmp_path / "params").mkdir()
     tuned_path = tmp_path / "params" / "tuned.json"
-    tuned_path.write_text(json.dumps({"_meta": provenance, "baseline": tuned}), encoding="utf-8")
+    tuned_path.write_text(json.dumps({
+        "_meta": provenance, "baseline": tuned, "plain": registered, "robust": registered,
+    }), encoding="utf-8")
     results = tmp_path / "results"
 
-    def run(*args):
+    def run(*args, check=True):
         return subprocess.run(
             [sys.executable, str(SCRIPT), "--skip-geometric", *args],
             cwd=tmp_path,
             env={**os.environ, "STREETCHANGE_DATA": str(data), "STREETCHANGE_RESULTS": str(results)},
             capture_output=True,
             text=True,
-            check=True,
+            check=check,
         )
 
     def read_csv(name, columns, folder="eval"):
@@ -99,7 +156,43 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
     assert manifest["datasets"] == ["synthetic"]
     assert manifest["params"]["baseline"]["id"] == summary["params_id"] == tuned_id
     assert {row["params_id"] for row in baseline} == {tuned_id}
-    assert manifest["params"]["plain"]["id"] == Params().id()
+    assert manifest["params"]["plain"]["id"] == Params.from_dict(registered).id()
+
+    photometric_columns = "dataset variant detector kind strength pair_id precision recall f1 iou"
+    curves = read_csv("photometric.csv", photometric_columns, "synthetic")
+    strengths = [0, 0.25, 0.5, 0.75, 1]
+    assert len(curves) == 2 * 3 * 5 * 5
+    assert {(r["variant"], r["detector"]) for r in curves} == {
+        ("baseline", "none"), ("plain", "sift"), ("robust", "sift"),
+        ("plain", "orb"), ("robust", "orb"),
+    }
+    assert {float(r["strength"]) for r in curves} == set(strengths)
+    assert {r["kind"] for r in curves} == {"brightness", "gamma", "shadow"}
+    assert {float(r["f1"]) for r in curves if r["variant"] == "baseline" and float(r["strength"]) == 0} == {1}
+    provenance = json.loads((results / "synthetic" / "photometric.json").read_text(encoding="utf-8"))
+    assert provenance["created"] == manifest["created"]
+    assert provenance["datasets"] == {"synthetic": 2}
+    assert provenance["split"] == "test"
+    assert provenance["n_pairs"] == 2
+    assert provenance["strengths"] == strengths
+
+    monkeypatch.setenv("STREETCHANGE_RESULTS", str(results))
+    page = SCRIPT.parents[1] / "app" / "pages" / "evaluate.py"
+    app = AppTest.from_file(str(page), default_timeout=30).run()
+    assert not app.exception
+    assert len(app.get("vega_lite_chart")) == 3
+    rejected = run("--photometric-sample", "0", check=False)
+    assert rejected.returncode == 2
+    assert read_csv("photometric.csv", photometric_columns, "synthetic") == curves
+
+    blocked = tmp_path / "blocked-results"
+    previous = {path.name: path.read_bytes() for path in (results / "synthetic").iterdir()}
+    (blocked / "synthetic").mkdir(parents=True)
+    for name, contents in previous.items():
+        (blocked / "synthetic" / name).write_bytes(contents)
+    (blocked / "eval").write_text("This file prevents staging the evaluation.", encoding="utf-8")
+    assert run("--out", str(blocked), check=False).returncode != 0
+    assert {path.name: path.read_bytes() for path in (blocked / "synthetic").iterdir()} == previous
 
     snapshot = {path.name: path.read_bytes() for path in (results / "eval").iterdir()}
     for args, limit, dataset_filter, pair_ids in [
@@ -116,8 +209,18 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
         assert partial_manifest["dataset_filter"] == dataset_filter
         assert {path.name: path.read_bytes() for path in (results / "eval").iterdir()} == snapshot
 
-    run("--limit", "1", "--out", "custom-results")
+    run("--limit", "1", "--out", "custom-results", "--skip-photometric-orb")
     assert (tmp_path / "custom-results" / "eval-partial" / "summary.csv").is_file()
+    custom = read_csv("photometric.csv", photometric_columns, tmp_path / "custom-results" / "synthetic-partial")
+    assert len(custom) == 3 * 5 * 3
+    assert {r["detector"] for r in custom} == {"none", "sift"}
+    assert read_csv("photometric.csv", photometric_columns, "synthetic") == curves
+
+    run("--skip-photometric")
+    app.run()
+    assert not app.exception
+    assert not app.get("vega_lite_chart")
+    assert any("No saved photometric experiment" in item.value for item in app.info)
 
     tuned_path.unlink()
     monkeypatch.chdir(tmp_path)
@@ -127,7 +230,8 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
     assert not app.exception
     captions = {caption.value for caption in app.caption}
     assert "Baseline: tuned on synthetic (dev split), created 2026-01-02." in captions
-    assert {"Plain: defaults.", "Robust: defaults."} <= captions
+    assert {f"{variant}: tuned on synthetic (dev split), created 2026-01-02."
+            for variant in ("Plain", "Robust")} <= captions
     assert tuned_id in app.dataframe[0].value["Params ID"].values
 
 
@@ -142,7 +246,7 @@ def test_partial_run_saves_geometric_results_from_dev(tmp_path):
         (directory / "meta.json").write_text("{}", encoding="utf-8")
     (data / "split.json").write_text('{"dev":"dev", "test":"test"}', encoding="utf-8")
     results = tmp_path / "results"
-    subprocess.run([sys.executable, str(SCRIPT), "--limit", "1"], cwd=tmp_path,
+    subprocess.run([sys.executable, str(SCRIPT), "--limit", "1", "--skip-photometric"], cwd=tmp_path,
                    env={**os.environ, "STREETCHANGE_DATA": str(tmp_path / "data"),
                         "STREETCHANGE_RESULTS": str(results)}, check=True, capture_output=True)
     with (results / "synthetic-partial" / "geometric.csv").open(newline="") as file:
@@ -161,7 +265,7 @@ def test_partial_run_saves_geometric_results_from_dev(tmp_path):
     manifest = json.loads((results / "eval-partial" / "run.json").read_text())
     assert provenance["created"] == manifest["created"]
 
-    subprocess.run([sys.executable, str(SCRIPT), "--limit", "1", "--skip-geometric"], cwd=tmp_path,
+    subprocess.run([sys.executable, str(SCRIPT), "--limit", "1", "--skip-geometric", "--skip-photometric"], cwd=tmp_path,
                    env={**os.environ, "STREETCHANGE_DATA": str(tmp_path / "data"),
                         "STREETCHANGE_RESULTS": str(results)}, check=True, capture_output=True)
     assert not (results / "synthetic-partial" / "geometric.csv").exists()
@@ -206,7 +310,7 @@ def test_cli_default_samples_twenty_per_dataset_and_keeps_full_output(tmp_path, 
         (prepared / "split.json").write_text(json.dumps(splits), encoding="utf-8")
 
     def run(*args):
-        subprocess.run([sys.executable, str(SCRIPT), "--out", str(out), *args], cwd=tmp_path,
+        subprocess.run([sys.executable, str(SCRIPT), "--out", str(out), "--skip-photometric", *args], cwd=tmp_path,
                        env={**os.environ, "STREETCHANGE_DATA": str(data),
                             "STREETCHANGE_RESULTS": str(tmp_path / "results")},
                        check=True, capture_output=True)

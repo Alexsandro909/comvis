@@ -33,13 +33,18 @@ def analyze(
     detector: FeatureDetector = FeatureDetector.SIFT,
     params: Params | None = None,
     transient_detector: TransientObjectDetector | None = None,
+    homography: np.ndarray | None = None,
 ) -> Analysis:
-    """Analyze an Image Pair in working Before coordinates."""
+    """Analyze an Image Pair in working Before coordinates.
+
+    Experiments may supply a fixed After-to-Before homography at that resolution.
+    """
     start = perf_counter()
     if params is None:
         params = load_params(variant)
 
-    pair = _prepare_pair(before, after, detector if variant != Variant.BASELINE else None, params)
+    pair = _prepare_pair(before, after, detector if variant != Variant.BASELINE else None,
+                         params, homography=homography)
     if variant == Variant.ROBUST:
         mask, scores = compare_robust(pair.before, pair.comparison_after, pair.valid, params)
     else:
@@ -69,7 +74,7 @@ def analyze(
     )
 
 
-def _prepare_pair(before, after, detector, params):
+def _prepare_pair(before, after, detector, params, *, homography=None):
     height, width = before.shape[:2]
     scale = max(height, width) / params.working_long_side
     size = (max(1, round(width / scale)), max(1, round(height / scale)))
@@ -84,7 +89,7 @@ def _prepare_pair(before, after, detector, params):
         comparison_after = warped_after
     else:
         warped_after, valid, registration, low_confidence = register(
-            working_before, working_after, detector, params
+            working_before, working_after, detector, params, homography=homography
         )
         # Fill outside the valid region (coverage eroded by border_erode_px)
         # with Before pixels so warp padding cannot affect blur or morphology.
