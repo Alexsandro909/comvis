@@ -140,3 +140,21 @@ def test_partial_run_saves_geometric_results_from_dev(tmp_path):
     assert {row["detector"] for row in rows} == {"sift", "orb"}
     assert {row["kind"] for row in rows} == {"translation", "rotation", "scale"}
     assert not (results / "synthetic" / "geometric.csv").exists()
+    provenance = json.loads((results / "synthetic-partial" / "geometric.json").read_text())
+    assert provenance["datasets"] == {"synthetic": 1}
+    assert provenance["created"]
+
+    subprocess.run([sys.executable, str(SCRIPT), "--limit", "1", "--skip-geometric"], cwd=tmp_path,
+                   env={**os.environ, "STREETCHANGE_DATA": str(tmp_path / "data"),
+                        "STREETCHANGE_RESULTS": str(results)}, check=True, capture_output=True)
+    assert not (results / "synthetic-partial" / "geometric.csv").exists()
+    assert not (results / "synthetic-partial" / "geometric.json").exists()
+
+
+def test_partial_run_rejects_full_results_root_as_output(tmp_path):
+    results = tmp_path / "results"
+    result = subprocess.run([sys.executable, str(SCRIPT), "--limit", "1", "--out", str(results)],
+                            cwd=tmp_path, env={**os.environ, "STREETCHANGE_RESULTS": str(results)},
+                            capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "partial" in result.stderr.lower() and "output" in result.stderr.lower()

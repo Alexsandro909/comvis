@@ -1,6 +1,7 @@
 """Evaluate Registration on synthetic geometric perturbations of dev Views."""
 
 import cv2
+import random
 
 from . import FeatureDetector, Variant, analyze, corner_error, load_params
 from .perturb import geometric
@@ -8,6 +9,17 @@ from .perturb import geometric
 MAGNITUDES = {"translation": (0, 10, 25, 50), "rotation": (0, 5, 10, 20),
               "scale": (1.0, 0.9, 1.1, 1.2)}
 COLUMNS = ("detector", "kind", "magnitude", "pair_id", "corner_error_px", "success", "runtime_s")
+
+
+def sample_pairs(candidates, *, sample_size=20, seed=0):
+    """Select a reproducible sample independently for each dataset."""
+    rng = random.Random(seed)
+    result = []
+    for dataset, pairs in sorted(candidates.items()):
+        choices = sorted(pairs)
+        rng.shuffle(choices)
+        result.extend((dataset, pair_id) for pair_id in choices[:sample_size])
+    return result
 
 
 def evaluate_view(image, pair_id, *, magnitudes=MAGNITUDES):

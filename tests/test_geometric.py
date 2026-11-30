@@ -41,3 +41,22 @@ def test_experiment_scores_failed_registration():
     rows = evaluate_view(image, "example", magnitudes={"translation": [0]})
     assert len(rows) == 2
     assert all(not row["success"] and np.isinf(row["corner_error_px"]) for row in rows)
+
+
+def test_identity_registration_has_near_zero_corner_error():
+    from streetchange.geometric_experiment import evaluate_view
+
+    rows = evaluate_view(textured_scene(), "scene", magnitudes={"translation": [0], "rotation": [0], "scale": [1]})
+    assert len(rows) == 6
+    assert all(row["success"] and row["corner_error_px"] < 0.1 for row in rows)
+
+
+def test_sample_includes_twenty_from_each_dataset_reproducibly():
+    from streetchange.geometric_experiment import sample_pairs
+
+    candidates = {name: [f"pair-{i}" for i in range(30)] for name in ("pscd", "vlcmucd")}
+    sample = sample_pairs(candidates)
+    assert len(sample) == 40
+    assert sum(dataset == "pscd" for dataset, _ in sample) == 20
+    assert sample == sample_pairs(candidates)
+    assert len(sample_pairs(candidates, sample_size=2)) == 4

@@ -6,7 +6,6 @@ import csv
 from datetime import datetime, timezone
 import json
 from pathlib import Path
-import random
 from statistics import fmean
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -18,7 +17,7 @@ import streetchange
 from streetchange import FeatureDetector, Variant, analyze, load_params, score
 from streetchange.datasets import available_datasets, list_pairs, load_pair
 from streetchange.paths import results_dir
-from streetchange.geometric_experiment import COLUMNS as GEOMETRIC_COLUMNS, evaluate_view
+from streetchange.geometric_experiment import COLUMNS as GEOMETRIC_COLUMNS, evaluate_view, sample_pairs
 
 
 METRICS = ("precision", "recall", "f1", "iou", "hit_rate")
@@ -94,6 +93,8 @@ def main():
     parser.add_argument("--dataset", choices=datasets, help="Evaluate one prepared dataset")
     parser.add_argument("--limit", type=int, help="Maximum test Image Pairs per dataset")
     parser.add_argument("--skip-geometric", action="store_true", help="Skip the geometric experiment")
+    parser.add_argument("--geometric-sample-size", type=int, default=20,
+                        help="Maximum dev Image Pairs per dataset (default: 20)")
     parser.add_argument(
         "--out", type=Path,
         help="Output directory (default: results/eval for full runs, results/eval-partial for partial runs)",
@@ -101,6 +102,15 @@ def main():
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be a positive integer")
+    if args.geometric_sample_size < 1:
+        parser.error("--geometric-sample-size must be a positive integer")
+    partial = args.limit is not None or args.dataset is not None
+    if partial and args.out is not None and args.out.resolve() == results_dir().resolve():
+        parser.error("Partial run output cannot be the full results root")
+    synthetic = (args.out / "synthetic" if args.out is not None else
+                 results_dir() / ("synthetic-partial" if partial else "synthetic"))
+    for name in ("geometric.csv", "geometric.json"):
+        (synthetic / name).unlink(missing_ok=True)
 
     selected = [args.dataset] if args.dataset else datasets
     pairs = {dataset: list_pairs(dataset, split="test")[:args.limit] for dataset in selected}
@@ -160,7 +170,6 @@ def main():
             for variant, detectors in combinations.items() if detectors
         },
     }
-    partial = args.limit is not None or args.dataset is not None
     directory = args.out if args.out is not None else results_dir() / (
         "eval-partial" if partial else "eval"
     )
@@ -175,23 +184,26 @@ def main():
     print(f"Saved {len(rows)} results to {directory} in {perf_counter() - start:.2f} s", flush=True)
 
     if not args.skip_geometric:
-        candidates = [(dataset, pair_id) for dataset in selected
-                      for pair_id in list_pairs(dataset, split="dev")]
-        random.Random(0).shuffle(candidates)
-        sample = candidates[:min(3, args.limit) if args.limit else 3]
+        candidates = {dataset: list_pairs(dataset, split="dev") for dataset in selected}
+        sample = sample_pairs(candidates, sample_size=min(args.geometric_sample_size, args.limit)
+                              if args.limit else args.geometric_sample_size)
         if sample:
             geometric_rows = []
             for dataset, pair_id in sample:
                 print(f"Geometric experiment: {dataset}/{pair_id}", flush=True)
                 pair = load_pair(dataset, pair_id)
                 geometric_rows.extend(evaluate_view(pair.before, f"{dataset}/{pair_id}"))
-            synthetic = (args.out / "synthetic" if args.out is not None else
-                         results_dir() / ("synthetic-partial" if partial else "synthetic"))
             synthetic.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(dir=synthetic) as staging:
                 output = Path(staging) / "geometric.csv"
                 _write_csv(output, GEOMETRIC_COLUMNS, geometric_rows)
                 output.replace(synthetic / "geometric.csv")
+                counts = {dataset: sum(d == dataset for d, _ in sample) for dataset in selected}
+                provenance = {"created": created, "datasets": {d: n for d, n in counts.items() if n},
+                              "sample_size_per_dataset": args.geometric_sample_size, "seed": 0}
+                metadata = Path(staging) / "geometric.json"
+                metadata.write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
+                metadata.replace(synthetic / "geometric.json")
             print(f"Saved geometric results to {synthetic}", flush=True)
         else:
             print("No dev Image Pairs available for the geometric experiment", flush=True)
