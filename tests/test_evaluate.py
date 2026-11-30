@@ -17,7 +17,7 @@ from tests.synth import paste_square, textured_scene, warp
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "evaluate.py"
 
 
-def test_photometric_uses_registration_from_the_unperturbed_pair(tmp_path):
+def test_photometric_uses_registration_from_the_unperturbed_pair(tmp_path, monkeypatch):
     prepared = tmp_path / "data" / "prepared" / "vlcmucd"
     directory = prepared / "pairs" / "bright-scene"
     directory.mkdir(parents=True)
@@ -47,6 +47,18 @@ def test_photometric_uses_registration_from_the_unperturbed_pair(tmp_path):
     # Full brightening clips the background texture, leaving no features for fresh Registration.
     assert set(scores) == {"orb", "sift"}
     assert min(scores.values()) > 0.95
+
+    monkeypatch.setenv("STREETCHANGE_RESULTS", str(results))
+    page = SCRIPT.parents[1] / "app" / "pages" / "evaluate.py"
+    app = AppTest.from_file(str(page), default_timeout=30).run()
+    assert not app.exception
+    elements = list(app)
+    first_chart = next(i for i, item in enumerate(elements) if item.type == "vega_lite_chart")
+    assert any(item.type == "caption" and "counts vehicles as changes" in item.value
+               for item in elements[first_chart - 4:first_chart])
+    assert any(item.type == "caption" and "1 test Image Pair" in item.value
+               for item in elements[first_chart - 4:first_chart])
+    assert any("Registration is held fixed" in caption.value for caption in app.caption)
 
 
 def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):

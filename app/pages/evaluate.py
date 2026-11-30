@@ -45,10 +45,15 @@ def show_photometric(path, run):
         return
 
     curves = pd.read_csv(path)
-    count = provenance["n_pairs"]
-    st.caption(f"Mean F1 over {count} test Image Pairs. The Nuisance is applied to the After.")
+    st.caption("The Nuisance is applied to the After. For Plain and Robust, Registration is held fixed at the unperturbed alignment.")
     for (dataset, kind), rows in curves.groupby(["dataset", "kind"], sort=False):
         st.markdown(f"**{DATASET_NAMES.get(dataset, dataset)}: {kind.capitalize()}**")
+        count = provenance["datasets"][dataset]
+        unit = "Image Pair" if count == 1 else "Image Pairs"
+        caption = f"Mean F1 over {count} test {unit}."
+        if dataset == "vlcmucd":
+            caption += " VL-CMU-CD ground truth counts vehicles as changes."
+        st.caption(caption)
         rows = rows.copy()
         variants = rows["variant"].str.capitalize()
         detector = rows["detector"]
