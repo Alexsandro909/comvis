@@ -73,10 +73,11 @@ def test_evaluate_shows_dev_vehicle_reliability_beside_robust_test_suppression(t
 
     detector = results / "detector"
     detector.mkdir(parents=True)
-    (detector / "vehicle.json").write_text(
-        '{"split":"dev","precision":0.0257298,"recall":0.0162449,"n_positive":6402,'
-        '"n_negative":144,"n_views":1200,"iou_threshold":0.5}'
-    )
+    scope = "Matched against changed-vehicle annotations. Measured precision is a lower bound."
+    (detector / "vehicle.json").write_text(json.dumps({
+        "split": "dev", "precision": 0.0223398, "recall": 0.01187129, "n_positive": 6402,
+        "n_negative": 144, "n_views": 600, "n_photos": 1200, "iou_threshold": 0.5, "scope": scope,
+    }))
     evaluation = results / "eval"
     evaluation.mkdir()
     (evaluation / "run.json").write_text('{"created": "current"}')
@@ -92,10 +93,11 @@ def test_evaluate_shows_dev_vehicle_reliability_beside_robust_test_suppression(t
     app.run()
     assert not app.exception
     metrics = {item.label: item.value for item in app.metric}
-    assert metrics["Vehicle precision"] == "2.57%"
-    assert metrics["Vehicle recall"] == "1.62%"
-    assert any("PSCD dev split" in item.value and "1,200 Views" in item.value
+    assert metrics["Vehicle precision"] == "2.23%"
+    assert metrics["Vehicle recall"] == "1.19%"
+    assert any("PSCD dev split" in item.value and "600 Image Pairs" in item.value
                and "IoU ≥ 0.5" in item.value for item in app.caption)
+    assert scope in [item.value for item in app.caption]
     table = app.dataframe[-1].value
     assert table["Mean Suppressed Regions per Image Pair"].tolist() == [1.5]
     assert table["Feature detector"].tolist() == ["SIFT"]

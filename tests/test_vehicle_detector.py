@@ -17,7 +17,8 @@ def test_train_vehicle_detector_round_trip(tmp_path):
     raw = data / "raw" / "PSCD"
     models = tmp_path / "models"
     results = tmp_path / "results"
-    split = {"00000_000": "train", "00001_000": "dev", "00002_000": "test"}
+    split = {"00000_000": "train", "00003_000": "train", "00040_000": "train", "00055_000": "train",
+             "00065_000": "train", "00001_000": "dev", "00002_000": "test"}
     crops = prepared / "vehicles" / "train"
     crops.mkdir(parents=True)
     (prepared / "split.json").write_text(json.dumps(split))
@@ -29,7 +30,7 @@ def test_train_vehicle_detector_round_trip(tmp_path):
     for index in range(3):
         cv2.imwrite(str(crops / f"00000_000_before_{index + 1}.png"), pattern + index)
     # A stale crop export must not bypass the current split assignment.
-    for index in (1, 2):
+    for index in (1, 2, 40, 55, 65):
         (crops / f"{index:05}_000_before_1.png").write_bytes(b"not a training crop")
     classes = [{"name": "ignore"}, {"name": "moving-object--vehicle"}]
     raw.mkdir(parents=True)
@@ -37,16 +38,19 @@ def test_train_vehicle_detector_round_trip(tmp_path):
 
     target = np.full((128, 160, 3), 45, np.uint8)
     target[32:96, 40:120] = pattern
-    for index in range(2):
+    for index in (0, 1, 3, 65):
         pair = prepared / "pairs" / f"{index:05}_000"
         pair.mkdir(parents=True)
         (pair / "meta.json").write_text(json.dumps({"panorama_id": f"{index:05}", "heading_deg": 0}))
         for image_name, time in (("before", "t0"), ("after", "t1")):
-            view = target if index and time == "t0" else np.full_like(target, 45)
+            view = target if index == 65 and time == "t0" else np.full_like(target, 45)
             cv2.imwrite(str(pair / f"{image_name}.png"), view)
             # A centered instance covers ~80x64 pixels under the 90-degree projection.
             labels = np.zeros((256, 512), np.uint8)
-            if index and time == "t0":
+            if index == 3 and time == "t1":
+                # Both photos must be excluded from negative sampling here.
+                labels.fill(1)
+            elif index in (1, 65) and time == "t0":
                 labels[97:159, 218:294] = 1
             for layer in ("label", "label_instance"):
                 folder = raw / f"{layer}_{time}"
@@ -68,8 +72,13 @@ def test_train_vehicle_detector_round_trip(tmp_path):
                for x, y, w, h in boxes)
     report = json.loads((results / "detector" / "vehicle.json").read_text())
     assert report["split"] == "dev"
+    assert report["calibration"]["location_blocks"] == [6]
+    assert report["calibration"]["threshold"] == report["threshold"]
+    assert report["n_views"] == 1
+    assert report["n_photos"] == 2
+    assert "changed-vehicle annotations" in report["scope"]
     assert report["n_positive"] == 1
-    assert report["recall"] == 1.0
+    assert report["recall"] == 0.0
     assert report["n_train_positive"] == 6
     assert report["n_train_random_negative"] == 8
 
@@ -92,3 +101,19 @@ def test_evaluate_shows_saved_vehicle_precision_and_recall(tmp_path, monkeypatch
     assert {metric.label: metric.value for metric in page.metric} == {
         "Vehicle precision": "62.50%", "Vehicle recall": "37.50%",
     }
+
+
+def test_inspect_explains_missing_vehicle_model(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setenv("STREETCHANGE_MODELS", str(tmp_path))
+    page_path = Path(__file__).resolve().parents[1] / "app/pages/inspect.py"
+    page = AppTest.from_file(str(page_path), default_timeout=30).run()
+    _, encoded = cv2.imencode(".png", np.zeros((160, 160, 3), np.uint8))
+    for key in ("before_photo", "after_photo"):
+        page.file_uploader(key=key).upload(f"{key}.png", encoded.tobytes(), "image/png")
+    page.run()
+
+    assert not page.exception
+    assert any("Vehicle suppression is off" in item.value and
+               "uv run python scripts/train_vehicle_detector.py" in item.value for item in page.info)

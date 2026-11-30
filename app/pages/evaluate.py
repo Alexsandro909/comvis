@@ -239,16 +239,21 @@ def _show_detector_results(report_path, per_pair_path):
                 st.info("No vehicle detector trained yet.")
         else:
             report = json.loads(report_path.read_text(encoding="utf-8"))
-            scope = f"PSCD {report['split']} split"
+            sample = f"PSCD {report['split']} split"
             if "n_views" in report:
-                scope += f" on {report['n_views']:,} Views"
+                if "n_photos" in report:
+                    sample += f" on {report['n_views']:,} Image Pairs ({report['n_photos']:,} photographs)"
+                else:
+                    sample += f" on {report['n_views']:,} photographs"
             if "iou_threshold" in report:
-                scope += f" at IoU ≥ {report['iou_threshold']:g}"
-            st.caption(f"{scope}. {report['n_positive']:,} annotated vehicle instances, "
-                       f"{report['n_negative']:,} vehicle-free Views.")
+                sample += f" at IoU ≥ {report['iou_threshold']:g}"
+            st.caption(f"{sample}. {report['n_positive']:,} annotated vehicle instances, "
+                       f"{report['n_negative']:,} photographs without changed-vehicle annotations.")
             precision, recall = st.columns(2)
             precision.metric("Vehicle precision", f"{report['precision']:.2%}")
             recall.metric("Vehicle recall", f"{report['recall']:.2%}")
+            if report.get("scope"):
+                st.caption(report["scope"])
     with suppression:
         if per_pair_path is not None and per_pair_path.is_file():
             rows = pd.read_csv(per_pair_path)
