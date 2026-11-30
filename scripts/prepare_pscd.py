@@ -104,16 +104,18 @@ def read_layer(path, shape, *, optional=False):
 
 
 def assignments(names):
-    blocks = sorted({int(name.stem) // BLOCK_SIZE for name in names})
+    blocks = sorted({int(Path(name).stem) // BLOCK_SIZE for name in names})
     first = max(1, round(len(blocks) * 0.6))
     second = max(first, round(len(blocks) * 0.8))
-    return {
+    partitions = {
         block: split
         for split, group in zip(
             ("train", "dev", "test"), (blocks[:first], blocks[first:second], blocks[second:])
         )
         for block in group
     }
+    boundaries = [blocks[index] * BLOCK_SIZE for index in sorted({first, second}) if index < len(blocks)]
+    return partitions, boundaries
 
 
 def write_vehicle_crops(directory, pair_id, time, image, instances, vehicles, valid, min_size):
@@ -152,11 +154,16 @@ def change_instances(before, after, gt):
     return labels
 
 
-def prepare(raw, output, *, min_vehicle_size):
+def prepare(raw, output, *, min_vehicle_size, split_buffer):
     names = sorted(p.name for p in (raw / "t0").glob("*.png"))
     if not names or names != sorted(p.name for p in (raw / "t1").glob("*.png")):
         raise ValueError("PSCD t0 and t1 must contain matching PNG filenames")
-    blocks = assignments([Path(name) for name in names])
+    blocks, boundaries = assignments(names)
+    dropped = {
+        int(Path(name).stem) for name in names
+        if any(boundary - split_buffer <= int(Path(name).stem) < boundary + split_buffer
+               for boundary in boundaries)
+    }
     classes = semantic_classes(raw, names)
     transient_ids = [classes[label] for label in TRANSIENT_LABELS if label in classes]
     crop_dir = output / "vehicles" / "train"
@@ -166,6 +173,9 @@ def prepare(raw, output, *, min_vehicle_size):
     split = {}
     maps = {}
     for name in names:
+        index = Path(name).stem
+        if int(index) in dropped:
+            continue
         before, after = (read(raw / time / name, cv2.IMREAD_COLOR) for time in ("t0", "t1"))
         gt = read(raw / "mask" / name, cv2.IMREAD_GRAYSCALE)
         if before.shape != after.shape or gt.shape != before.shape[:2]:
@@ -187,7 +197,6 @@ def prepare(raw, output, *, min_vehicle_size):
                 valid &= privacy == 0
         gt = gt.astype(np.uint8) * 255
         valid = valid.astype(np.uint8) * 255
-        index = Path(name).stem
         block = int(index) // BLOCK_SIZE
         if gt.shape not in maps:
             maps[gt.shape] = list(view_maps(gt.shape))
@@ -228,6 +237,12 @@ def prepare(raw, output, *, min_vehicle_size):
             (directory / "meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
             split[pair_id] = blocks[block]
     (output / "split.json").write_text(json.dumps(split, indent=2) + "\n", encoding="utf-8")
+    buffer_metadata = {
+        "panoramas_each_side": split_buffer,
+        "boundary_indices": boundaries,
+        "dropped_indices": sorted(dropped),
+    }
+    (output / "split_buffer.json").write_text(json.dumps(buffer_metadata, indent=2) + "\n", encoding="utf-8")
     for partition in ("train", "dev", "test"):
         views = sum(value == partition for value in split.values())
         print(f"{partition}: {views // len(HEADINGS)} panorama pairs, {views} Views")
@@ -238,9 +253,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--raw-root", type=Path, default=os.environ.get("PSCD_RAW_ROOT"))
     parser.add_argument("--min-vehicle-size", type=int, default=32, help="Minimum crop short side in pixels")
+    parser.add_argument("--split-buffer", type=int, default=BLOCK_SIZE,
+                        help="Panorama indices to drop on each side of each split boundary")
     args = parser.parse_args()
     if args.min_vehicle_size < 1:
         parser.error("--min-vehicle-size must be positive")
+    if args.split_buffer < 0:
+        parser.error("--split-buffer must be nonnegative")
     data = data_dir()
     raw = args.raw_root or find_raw_root(data / "raw" / "PSCD")
     output = data / "prepared" / "pscd"
@@ -250,7 +269,7 @@ def main():
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".pscd-", dir=output.parent) as staging:
         prepared = Path(staging) / "pscd"
-        prepare(raw, prepared, min_vehicle_size=args.min_vehicle_size)
+        prepare(raw, prepared, min_vehicle_size=args.min_vehicle_size, split_buffer=args.split_buffer)
         prepared.rename(output)
     print(f"Runtime: {perf_counter() - start:.1f} s")
 

@@ -144,7 +144,7 @@ def test_location_split_and_vehicle_instance_crops(tmp_path):
             write(raw, f"label_instance_{folder}", instances, index)
         write(raw, "mask", (labels != 0).astype(np.uint8) * 255, index)
 
-    prepared = prepare(tmp_path)
+    prepared = prepare(tmp_path, "--split-buffer", "0")
     split = json.loads((prepared / "split.json").read_text())
     locations = {}
     panoramas = {}
@@ -175,3 +175,23 @@ def test_location_split_and_vehicle_instance_crops(tmp_path):
         pixels = cv2.imread(str(crop))
         assert 100 < pixels.shape[0] < 115
         assert 100 < pixels.shape[1] < 115
+
+
+def test_split_boundaries_leave_panorama_buffers(tmp_path):
+    raw = tmp_path / "raw" / "PSCD"
+    image = np.zeros((90, 180), np.uint8)
+    indices = [*range(0, 150, 10), 89, 99, 119, 129]
+    for index in indices:
+        for folder in ("t0", "t1", "mask", "label_t0", "label_t1"):
+            write(raw, folder, image, index)
+    write_classes(raw, "ignore")
+
+    prepared = prepare(tmp_path)
+    manifest = json.loads((prepared / "split.json").read_text())
+    assignments = {int(pair.split("_")[0]): split for pair, split in manifest.items()}
+    assert set(assignments.values()) == {"train", "dev", "test"}
+    dropped = json.loads((prepared / "split_buffer.json").read_text())
+    assert dropped["panoramas_each_side"] == 10
+    assert dropped["dropped_indices"] == [80, 89, 90, 99, 110, 119, 120, 129]
+    assert set(assignments) == set(indices) - set(dropped["dropped_indices"])
+    assert all(abs(a - b) > 20 for a in assignments for b in assignments if assignments[a] != assignments[b])
