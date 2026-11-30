@@ -32,3 +32,12 @@ def test_translation_maps_after_corners_to_before():
 def test_nonpositive_scale_is_rejected(factor):
     with pytest.raises(ValueError):
         geometric(textured_scene(), "scale", factor)
+
+
+def test_experiment_scores_failed_registration():
+    from streetchange.geometric_experiment import evaluate_view
+
+    image = np.zeros((64, 64, 3), dtype=np.uint8)
+    rows = evaluate_view(image, "example", magnitudes={"translation": [0]})
+    assert len(rows) == 2
+    assert all(not row["success"] and np.isinf(row["corner_error_px"]) for row in rows)
