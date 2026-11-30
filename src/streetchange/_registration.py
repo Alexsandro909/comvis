@@ -11,7 +11,13 @@ def register(
 ) -> tuple[np.ndarray, np.ndarray, RegistrationQuality, bool]:
     """Return the warped After, valid region, Registration quality and Low Confidence."""
     fixed = homography is not None
-    estimate = (homography, 0, 0.0) if fixed else _estimate_homography(before, after, detector, params)
+    if fixed:
+        homography = np.asarray(homography, dtype=np.float64)
+        if homography.shape != (3, 3) or not np.isfinite(homography).all():
+            raise ValueError("homography must be a finite 3x3 matrix")
+        estimate = homography, 0, 0.0
+    else:
+        estimate = _estimate_homography(before, after, detector, params)
     height, width = before.shape[:2]
     if estimate is None:
         homography, inlier_count, inlier_ratio = np.eye(3), 0, 0.0
