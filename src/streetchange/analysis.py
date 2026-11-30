@@ -3,6 +3,7 @@ from time import perf_counter
 import cv2
 import numpy as np
 
+from ._direction import classify_directions
 from ._regions import extract_regions
 from ._registration import register
 from ._robust import compare_robust
@@ -50,6 +51,7 @@ def analyze(
         mask, scores = _compare_brightness(working_before, comparison_after, params)
     mask[~valid] = 0
     mask, regions = extract_regions(mask, scores, params)
+    regions = classify_directions(regions, working_before, warped_after, valid, params)
 
     return Analysis(
         variant=variant,
