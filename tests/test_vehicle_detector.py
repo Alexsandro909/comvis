@@ -90,5 +90,5 @@ def test_evaluate_shows_saved_vehicle_precision_and_recall(tmp_path, monkeypatch
 
     assert not page.exception
     assert {metric.label: metric.value for metric in page.metric} == {
-        "Precision": "62.5%", "Recall": "37.5%",
+        "Vehicle precision": "62.50%", "Vehicle recall": "37.50%",
     }
