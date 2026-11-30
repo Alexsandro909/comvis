@@ -41,3 +41,25 @@ def test_striped_square_is_modified_in_both_orders():
         assert result.regions[0].direction == Direction.MODIFIED
 
 
+
+def test_large_sparse_square_appears_and_disappears():
+    blank = np.zeros((1024, 1024, 3), dtype=np.uint8)
+    square = paste_square(blank, 300, 300, 350, (130, 130, 130))
+    square[310:640, 460:480] = 240
+    for before, after, expected in (
+        (blank, square, Direction.APPEARED),
+        (square, blank, Direction.DISAPPEARED),
+    ):
+        result = analyze(before, after, variant=Variant.BASELINE)
+        assert len(result.regions) == 1
+        assert result.regions[0].direction == expected
+
+
+def test_strip_at_image_edge_appears():
+    before = np.zeros((400, 400, 3), dtype=np.uint8)
+    after = before.copy()
+    after[:3, 50:350] = 230
+    result = analyze(before, after, variant=Variant.BASELINE,
+                     params=Params(working_long_side=400))
+    assert len(result.regions) == 1
+    assert result.regions[0].direction == Direction.APPEARED
