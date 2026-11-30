@@ -26,12 +26,13 @@ def compare_robust(
             threshold, _ = cv2.threshold(samples, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
             votes += distance > threshold
 
-    mask = ((votes >= 2) & valid).astype(np.uint8)
+    eligible = valid & ~_shadow_pixels(before, after, params)
+    mask = ((votes >= 2) & eligible).astype(np.uint8)
     size = (params.morph_ksize, params.morph_ksize)
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, size)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
-    return mask.astype(bool), votes.astype(np.float32) / 3
+    return mask.astype(bool) & eligible, votes.astype(np.float32) / 3
 
 
 def _gradient(gray: np.ndarray, params: Params) -> np.ndarray:
@@ -82,3 +83,22 @@ def _neighbourhood_distance(
     distance = np.where(valid, np.maximum(forward, backward), 0)
     # OpenCV Otsu accepts integer samples. Scale each cue over the available range.
     return cv2.normalize(distance, None, 0, 255, cv2.NORM_MINMAX, dtype=cv2.CV_8U)
+
+
+def _shadow_pixels(before: np.ndarray, after: np.ndarray, params: Params) -> np.ndarray:
+    before_hsv = cv2.cvtColor(before, cv2.COLOR_BGR2HSV).astype(np.int16)
+    after_hsv = cv2.cvtColor(after, cv2.COLOR_BGR2HSV).astype(np.int16)
+    hue_delta = np.abs(before_hsv[..., 0] - after_hsv[..., 0])
+    saturation_delta = np.abs(before_hsv[..., 1] - after_hsv[..., 1])
+    value_drop = before_hsv[..., 2] - after_hsv[..., 2]
+    hue_delta = np.minimum(hue_delta, 180 - hue_delta)
+    saturation = np.maximum(before_hsv[..., 1], after_hsv[..., 1])
+    # Hue becomes unstable near grayscale.
+    similar_hue = (hue_delta <= params.shadow_hue_tolerance) | (
+        saturation <= params.shadow_saturation_tolerance
+    )
+    return (
+        similar_hue
+        & (saturation_delta <= params.shadow_saturation_tolerance)
+        & (value_drop > before_hsv[..., 2] * params.shadow_min_value_drop)
+    )

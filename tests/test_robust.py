@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from streetchange import FeatureDetector, Params, Variant, analyze
-from tests.synth import adjust_brightness, adjust_gamma, paste_square, textured_scene, warp
+from tests.synth import adjust_brightness, adjust_gamma, paste_square, shadow, textured_scene, warp
 
 
 @pytest.mark.parametrize("detector", list(FeatureDetector))
@@ -30,6 +30,16 @@ def test_robust_localizes_a_square_after_registration(detector):
 def test_robust_ignores_global_lighting_changes(adjust):
     before = textured_scene()
     after = adjust(before)
+
+    result = analyze(before, after, params=Params(working_long_side=640))
+
+    assert result.regions == []
+    assert not result.mask.any()
+
+
+def test_robust_ignores_a_local_shadow():
+    before = textured_scene()
+    after = shadow(before, [(155, 120), (400, 180), (350, 360), (90, 300)])
 
     result = analyze(before, after, params=Params(working_long_side=640))
 

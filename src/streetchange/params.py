@@ -25,6 +25,9 @@ class Params:
     max_features: int = 2000
     min_region_area: int = 100
     robust_search_radius: int = 2
+    shadow_min_value_drop: float = 0.2
+    shadow_hue_tolerance: int = 8
+    shadow_saturation_tolerance: int = 24
 
     def to_dict(self) -> dict[str, int | float]:
         return asdict(self)
