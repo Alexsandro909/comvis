@@ -82,6 +82,9 @@ def test_tune_selects_dev_settings_shared_by_both_detectors(tmp_path, monkeypatc
     (prepared / "split.json").write_text(
         '{"dev-square": "dev", "poison": "test"}', encoding="utf-8"
     )
+    backup = prepared.with_name(".synthetic-backup")
+    backup.mkdir()
+    (backup / "split.json").write_text('{"poison": "dev"}', encoding="utf-8")
     args = []
     if filter_dataset:
         excluded = prepared.with_name("excluded")

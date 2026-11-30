@@ -27,8 +27,12 @@ def _prepared_dir() -> Path:
 
 
 def available_datasets() -> list[str]:
-    """List prepared datasets with a split manifest."""
-    return sorted(path.parent.name for path in _prepared_dir().glob("*/split.json") if path.is_file())
+    """List prepared datasets with a split manifest, excluding dot-prefixed backups."""
+    return sorted(
+        path.parent.name
+        for path in _prepared_dir().glob("*/split.json")
+        if not path.parent.name.startswith(".") and path.is_file()
+    )
 
 
 def list_pairs(dataset: str, split: str | None = None) -> list[str]:
