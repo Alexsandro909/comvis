@@ -176,6 +176,15 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
     assert rejected.returncode == 2
     assert read_csv("photometric.csv", photometric_columns, "synthetic") == curves
 
+    blocked = tmp_path / "blocked-results"
+    previous = {path.name: path.read_bytes() for path in (results / "synthetic").iterdir()}
+    (blocked / "synthetic").mkdir(parents=True)
+    for name, contents in previous.items():
+        (blocked / "synthetic" / name).write_bytes(contents)
+    (blocked / "eval").write_text("This file prevents staging the evaluation.", encoding="utf-8")
+    assert run("--out", str(blocked), check=False).returncode != 0
+    assert {path.name: path.read_bytes() for path in (blocked / "synthetic").iterdir()} == previous
+
     snapshot = {path.name: path.read_bytes() for path in (results / "eval").iterdir()}
     for args, limit, dataset_filter, pair_ids in [
         (("--limit", "1"), 1, None, {"a-changed"}),

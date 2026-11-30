@@ -123,7 +123,7 @@ def _photometric_pair_rows(pair, seed, combinations, params, transient_detector)
                 yield {column: values[column] for column in PHOTOMETRIC_COLUMNS}
 
 
-def _run_photometric(pairs, directory, manifest, params, transient_detector, sample_size, orb):
+def _photometric_results(pairs, manifest, params, transient_detector, sample_size, orb):
     seed = 0
     samples = {
         dataset: random.Random(seed).sample(ids, min(sample_size, len(ids)))
@@ -146,13 +146,7 @@ def _run_photometric(pairs, directory, manifest, params, transient_detector, sam
         "n_pairs": sum(map(len, samples.values())), "strengths": PHOTOMETRIC_STRENGTHS,
         "seed": seed, "sample_size_per_dataset": sample_size, "orb": orb,
     }
-    directory.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=directory) as staging:
-        staging = Path(staging)
-        _write_csv(staging / "photometric.csv", PHOTOMETRIC_COLUMNS, rows)
-        (staging / "photometric.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
-        for name in ("photometric.csv", "photometric.json"):
-            (staging / name).replace(directory / name)
+    return rows, provenance
 
 
 def main():
@@ -255,9 +249,11 @@ def main():
         if not sample:
             print("No dev Image Pairs available for the geometric experiment", flush=True)
 
+    photometric_rows = []
     if not args.skip_photometric:
-        _run_photometric(pairs, synthetic, manifest, params, transient_detector,
-                         args.photometric_sample, not args.skip_photometric_orb)
+        photometric_rows, photometric_provenance = _photometric_results(
+            pairs, manifest, params, transient_detector, args.photometric_sample, not args.skip_photometric_orb,
+        )
 
     directory.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
@@ -265,10 +261,12 @@ def main():
         (staging / "run.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         _write_csv(staging / "per_pair.csv", PER_PAIR_COLUMNS, rows)
         _write_csv(staging / "summary.csv", SUMMARY_COLUMNS, map(_summary_row, groups.values()))
-        if geometric_rows:
+        synthetic_files = []
+        if geometric_rows or photometric_rows:
             synthetic.mkdir(parents=True, exist_ok=True)
-            geometric_staging = Path(stack.enter_context(TemporaryDirectory(dir=synthetic)))
-            _write_csv(geometric_staging / "geometric.csv", GEOMETRIC_COLUMNS, geometric_rows)
+            synthetic_staging = Path(stack.enter_context(TemporaryDirectory(dir=synthetic)))
+        if geometric_rows:
+            _write_csv(synthetic_staging / "geometric.csv", GEOMETRIC_COLUMNS, geometric_rows)
             counts = {dataset: sum(d == dataset for d, _ in sample) for dataset in selected}
             provenance = {
                 "created": created,
@@ -279,16 +277,23 @@ def main():
                 "sample_size_per_dataset": args.geometric_sample_size,
                 "seed": 0,
             }
-            (geometric_staging / "geometric.json").write_text(
+            (synthetic_staging / "geometric.json").write_text(
                 json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
-        for name in ("per_pair.csv", "summary.csv", "run.json"):
+            synthetic_files.extend(("geometric.csv", "geometric.json"))
+        if photometric_rows:
+            _write_csv(synthetic_staging / "photometric.csv", PHOTOMETRIC_COLUMNS, photometric_rows)
+            (synthetic_staging / "photometric.json").write_text(
+                json.dumps(photometric_provenance, indent=2) + "\n", encoding="utf-8")
+            synthetic_files.extend(("photometric.csv", "photometric.json"))
+
+        for name in ("per_pair.csv", "summary.csv"):
             (staging / name).replace(directory / name)
-        if geometric_rows:
-            for name in ("geometric.csv", "geometric.json"):
-                (geometric_staging / name).replace(synthetic / name)
-        else:
+        for name in synthetic_files:
+            (synthetic_staging / name).replace(synthetic / name)
+        if not geometric_rows:
             for name in ("geometric.json", "geometric.csv"):
                 (synthetic / name).unlink(missing_ok=True)
+        (staging / "run.json").replace(directory / "run.json")
     print(f"Saved {len(rows)} results to {directory} in {perf_counter() - start:.2f} s", flush=True)
     if geometric_rows:
         print(f"Saved geometric results to {synthetic}", flush=True)
