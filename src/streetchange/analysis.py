@@ -8,7 +8,7 @@ from ._regions import extract_regions
 from ._registration import register
 from ._robust import compare_robust
 from .params import Params, load_params
-from .types import Analysis, FeatureDetector, TransientObjectDetector, Variant
+from .types import Analysis, FeatureDetector, SuppressedRegion, TransientObjectDetector, Variant
 
 
 def analyze(
@@ -53,6 +53,27 @@ def analyze(
     mask, regions = extract_regions(mask, scores, params)
     regions = classify_directions(regions, working_before, warped_after, valid, params)
 
+    suppressed = []
+    if variant == Variant.ROBUST and transient_detector is not None:
+        boxes = transient_detector.detect(working_before) + transient_detector.detect(warped_after)
+        kept = []
+        for region in regions:
+            x, y, w, h = region.bbox
+            best_count, best_box = 0, None
+            for box in boxes:
+                bx, by, bw, bh = box.bbox
+                left, top = max(x, bx), max(y, by)
+                right, bottom = min(x + w, bx + bw), min(y + h, by + bh)
+                count = int(region.mask[top-y:bottom-y, left-x:right-x].sum()) if right > left and bottom > top else 0
+                if count > best_count:
+                    best_count, best_box = count, box
+            if best_box is not None and best_count / region.area >= params.suppress_overlap:
+                suppressed.append(SuppressedRegion(region, best_box.kind))
+                mask[y:y+h, x:x+w][region.mask] = False
+            else:
+                kept.append(region)
+        regions = kept
+
     return Analysis(
         variant=variant,
         detector=detector if registration is not None else None,
@@ -61,6 +82,7 @@ def analyze(
         mask=mask,
         valid=valid,
         regions=regions,
+        suppressed=suppressed,
         registration=registration,
         low_confidence=low_confidence,
         scale=scale,
