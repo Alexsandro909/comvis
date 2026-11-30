@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from streetchange import Variant, analyze, load_photo, map_bbox
+from streetchange import FeatureDetector, Variant, analyze, load_photo, map_bbox
 
 st.title("Inspect")
 before_column, after_column = st.columns(2)
@@ -22,8 +22,32 @@ except (OSError, ValueError):
     st.error("Could not read the Image Pair. Upload valid JPEG or PNG photographs.")
     st.stop()
 
-result = analyze(before, after, variant=Variant.BASELINE)
-st.caption("Baseline Pipeline Variant")
+# Analysis controls apply to both uploaded and dataset Image Pairs.
+variant_column, detector_column = st.columns(2)
+with variant_column:
+    variant = st.selectbox("Pipeline Variant", [Variant.BASELINE, Variant.PLAIN],
+                           format_func=lambda value: value.value.title())
+with detector_column:
+    detector = st.selectbox("Feature detector", list(FeatureDetector),
+                            format_func=lambda value: value.value.upper(),
+                            disabled=variant == Variant.BASELINE)
+
+result = analyze(before, after, variant=variant, detector=detector)
+
+# Registration results
+if result.low_confidence:
+    st.warning("Low Confidence: Registration is weak. Review the alignment and Change Regions.")
+if result.registration is not None:
+    quality = result.registration
+    count_column, ratio_column, overlap_column = st.columns(3)
+    count_column.metric("Inlier count", quality.inlier_count)
+    ratio_column.metric("Inlier ratio", f"{quality.inlier_ratio:.1%}")
+    overlap_column.metric("Overlap", f"{quality.overlap:.1%}")
+    before_view, after_view = st.columns(2)
+    before_view.image(result.before, channels="BGR", caption="Before", width="stretch")
+    after_view.image(result.warped_after, channels="BGR", caption="Warped After", width="stretch")
+st.caption(f"Analysis runtime {result.runtime_s:.3f} s")
+
 overlay = before.copy()
 height, width = before.shape[:2]
 mask = cv2.resize(result.mask.astype(np.uint8), (width, height), interpolation=cv2.INTER_NEAREST)
