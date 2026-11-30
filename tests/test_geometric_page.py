@@ -30,3 +30,16 @@ def test_geometric_page_shows_provenance_and_hides_unidentified_results(tmp_path
     assert not page.exception
     assert any("2026-01-01" in item.value and "20" in item.value and "dev Image Pairs" in item.value
                for item in page.caption)
+
+def test_geometric_page_hides_results_without_a_selected_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("STREETCHANGE_RESULTS", str(tmp_path))
+    directory = tmp_path / "synthetic"
+    directory.mkdir()
+    (directory / "geometric.csv").write_text(
+        "detector,kind,magnitude,pair_id,corner_error_px,success,runtime_s\n"
+        "sift,translation,0,pscd/example,0,True,1\n", encoding="utf-8")
+    (directory / "geometric.json").write_text('{"created": "current", "datasets": {"pscd": 1}}')
+    page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app/pages/evaluate.py")).run()
+
+    assert not page.exception
+    assert not page.get("plotly_chart")

@@ -130,21 +130,18 @@ else:
         st.dataframe(table, hide_index=True, width="stretch")
 
 st.subheader("Geometric Registration robustness")
-synthetic_runs = {label: path for label, path in (
-    ("Full geometric experiment", root / "synthetic" / "geometric.csv"),
-    ("Partial geometric experiment", root / "synthetic-partial" / "geometric.csv"),
-) if path.is_file() and path.with_suffix(".json").is_file()
-    and (selected_run is None or (selected_run == "eval-partial") == (label == "Partial geometric experiment"))}
-if selected_run is not None:
-    synthetic_runs = {label: path for label, path in synthetic_runs.items()
-                      if json.loads(path.with_suffix(".json").read_text(encoding="utf-8")).get("created") == run.get("created")}
-if not synthetic_runs:
+synthetic_folder = "synthetic-partial" if selected_run == "eval-partial" else "synthetic"
+geometric_path = root / synthetic_folder / "geometric.csv"
+provenance = {}
+if run.get("created") and geometric_path.is_file():
+    try:
+        provenance = json.loads(geometric_path.with_suffix(".json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+if not run.get("created") or provenance.get("created") != run["created"]:
     st.info("No saved geometric experiment results. Run `uv run python scripts/evaluate.py`.")
 else:
-    selected = (st.selectbox("Geometric results", list(synthetic_runs))
-                if len(synthetic_runs) > 1 else next(iter(synthetic_runs)))
-    data = pd.read_csv(synthetic_runs[selected])
-    provenance = json.loads(synthetic_runs[selected].with_suffix(".json").read_text(encoding="utf-8"))
+    data = pd.read_csv(geometric_path)
     data["success"] = data["success"].astype(str).str.lower().eq("true")
     data["corner_error_px"] = pd.to_numeric(data["corner_error_px"], errors="coerce").replace([np.inf, -np.inf], np.nan)
     counts = ", ".join(f"{DATASET_NAMES.get(dataset, dataset)}: {count}" for dataset, count in provenance["datasets"].items())
@@ -162,7 +159,6 @@ else:
             st.plotly_chart(fig, width="stretch")
 
 
-synthetic_folder = "synthetic-partial" if selected_run == "eval-partial" else "synthetic"
 show_photometric(root / synthetic_folder / "photometric.csv", run)
 
 
