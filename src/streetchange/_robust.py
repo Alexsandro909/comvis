@@ -17,18 +17,29 @@ def compare_robust(
         (before_lab[..., 1:].astype(np.float32), after_lab[..., 1:].astype(np.float32), params.robust_chroma_floor),
         (_census(before_gray), _census(after_gray), params.robust_census_floor),
     )
+    # A pooled Sobel descriptor needs its blur window plus one Sobel pixel.
+    # Census uses a 3x3 window, so the Sobel guard also covers census.
+    feature_valid = _interior(valid, params.blur_ksize // 2 + 1)
+    morphology_reach = 4 * (params.morph_ksize // 2)
+    vote_valid = _interior(feature_valid, params.robust_search_radius + morphology_reach)
     votes = np.zeros(valid.shape, dtype=np.uint8)
     for first, second, floor in cues:
-        distance = _neighbourhood_distance(first, second, valid, params.robust_search_radius)
-        votes += _cue_vote(distance, valid, floor)
+        distance = _neighbourhood_distance(first, second, feature_valid, params.robust_search_radius)
+        votes += _cue_vote(distance, vote_valid, floor)
 
-    eligible = valid & ~_shadow_pixels(before, after, params)
+    eligible = vote_valid & ~_shadow_pixels(before, after, params)
     mask = ((votes >= 2) & eligible).astype(np.uint8)
     size = (params.morph_ksize, params.morph_ksize)
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, size)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
     return mask.astype(bool) & eligible, votes.astype(np.float32) / 3
+
+
+def _interior(valid: np.ndarray, radius: int) -> np.ndarray:
+    size = 2 * radius + 1
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (size, size))
+    return cv2.erode(valid.astype(np.uint8), kernel).astype(bool)
 
 
 def _gradient(gray: np.ndarray, params: Params) -> np.ndarray:
@@ -82,13 +93,14 @@ def _neighbourhood_distance(
 def _cue_vote(distance: np.ndarray, valid: np.ndarray, floor: float) -> np.ndarray:
     # Otsu always splits a nonconstant histogram, even when every distance is
     # caused by resampling or quantization. Require a minimum cue distance too.
-    peak = float(distance.max())
+    samples = distance[valid]
+    peak = float(samples.max(initial=0))
     if peak <= floor:
         return np.zeros_like(valid)
     scale = 255 / peak
-    samples = np.rint(distance[valid] * scale).astype(np.uint8)
+    samples = np.rint(samples * scale).astype(np.uint8)
     threshold, _ = cv2.threshold(samples, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
-    return (distance > floor) & (np.rint(distance * scale) > threshold)
+    return valid & (distance > floor) & (np.rint(distance * scale) > threshold)
 
 
 def _shadow_pixels(before: np.ndarray, after: np.ndarray, params: Params) -> np.ndarray:

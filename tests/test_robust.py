@@ -49,13 +49,15 @@ def test_robust_ignores_a_local_shadow():
 
 def test_robust_ignores_a_one_pixel_residual_shift():
     before = textured_scene()
-    before[130:310, 150:470] = (150, 90, 45)
-    before[130:310, 300:470] = (35, 180, 230)
     after = before.copy()
-    after[133:307, 300] = before[133:307, 299]
+    after[100:350, 180:440] = before[100:350, 179:439]
 
     result = analyze(before, after, params=Params(working_long_side=640))
+    without_tolerance = analyze(
+        before, after, params=Params(working_long_side=640, robust_search_radius=0)
+    )
 
+    assert without_tolerance.regions
     assert not result.low_confidence
     assert result.regions == []
     assert not result.mask.any()
@@ -74,3 +76,19 @@ def test_robust_ignores_warp_borders_on_an_unchanged_pair(detector):
     assert not result.valid[-26:].any()
     assert result.regions == []
     assert not result.mask.any()
+
+
+def test_robust_excludes_the_overlap_seam_with_a_residual_shift():
+    before = textured_scene()
+    before[100:300, :100] = (20, 110, 205)
+    before[100:300, 40:44] = (210, 100, 30)
+    shifted = before.copy()
+    shifted[100:300, :100] = before[100:300, 2:102]
+    homography = np.array([[1.0, 0, 38], [0, 1.0, -24], [0, 0, 1.0]])
+
+    result = analyze(before, warp(shifted, homography), detector=FeatureDetector.ORB,
+                     params=Params(working_long_side=640))
+
+    assert not result.low_confidence
+    assert result.valid[:, 41:46].any()
+    assert not result.mask[:, :46].any()
