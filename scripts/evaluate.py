@@ -97,6 +97,32 @@ def _write_csv(path, columns, rows):
         writer.writerows(rows)
 
 
+def _photometric_pair_rows(pair, seed, combinations, params, transient_detector):
+    controls = {}
+    settings = {
+        (variant, detector): dict(
+            variant=variant, detector=detector, params=params[variant],
+            transient_detector=transient_detector if variant == Variant.ROBUST else None,
+        )
+        for variant, detector in combinations
+    }
+    for key, kwargs in settings.items():
+        control = analyze(pair.before, pair.after, **kwargs)
+        homography = control.registration.homography if control.registration is not None else None
+        controls[key] = _pair_row(pair, control), homography
+
+    for kind in PHOTOMETRIC_KINDS:
+        for strength in PHOTOMETRIC_STRENGTHS:
+            after = photometric(pair.after, kind, strength, seed=seed) if strength else pair.after
+            for key, kwargs in settings.items():
+                row, homography = controls[key]
+                if strength:
+                    analysis = analyze(pair.before, after, homography=homography, **kwargs)
+                    row = _pair_row(pair, analysis)
+                values = {**row, "kind": kind, "strength": strength}
+                yield {column: values[column] for column in PHOTOMETRIC_COLUMNS}
+
+
 def _run_photometric(pairs, directory, manifest, params, transient_detector, sample_size, orb):
     seed = 0
     samples = {
@@ -112,26 +138,7 @@ def _run_photometric(pairs, directory, manifest, params, transient_detector, sam
         for index, pair_id in enumerate(pair_ids):
             print(f"Photometric experiment: {dataset}/{pair_id}", flush=True)
             pair = load_pair(dataset, pair_id)
-            for strength in PHOTOMETRIC_STRENGTHS:
-                # All three kinds have the same unperturbed control.
-                controls = {}
-                for kind in PHOTOMETRIC_KINDS:
-                    after = photometric(pair.after, kind, strength, seed=index)
-                    for variant, detector in combinations:
-                        key = variant, detector
-                        if key not in controls:
-                            analysis = analyze(
-                                pair.before, after, variant=variant, detector=detector,
-                                params=params[variant],
-                                transient_detector=transient_detector if variant == Variant.ROBUST else None,
-                            )
-                            row = _pair_row(pair, analysis)
-                            if strength == 0:
-                                controls[key] = row
-                        else:
-                            row = controls[key]
-                        values = {**row, "kind": kind, "strength": strength}
-                        rows.append({column: values[column] for column in PHOTOMETRIC_COLUMNS})
+            rows.extend(_photometric_pair_rows(pair, index, combinations, params, transient_detector))
 
     provenance = {
         "created": manifest["created"], "split": manifest["split"],

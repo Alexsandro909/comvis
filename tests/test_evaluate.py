@@ -11,9 +11,42 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from streetchange import Params
+from tests.synth import paste_square, textured_scene, warp
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "evaluate.py"
+
+
+def test_photometric_uses_registration_from_the_unperturbed_pair(tmp_path):
+    prepared = tmp_path / "data" / "prepared" / "vlcmucd"
+    directory = prepared / "pairs" / "bright-scene"
+    directory.mkdir(parents=True)
+    before = np.clip(textured_scene(320, 240).astype(np.int16) + 185, 195, 255).astype(np.uint8)
+    transform = np.array([[1., 0., 25], [0., 1., 0.], [0., 0., 1.]])
+    after = warp(paste_square(before, 140, 100, 45, (0, 0, 0)), transform)
+    gt = np.zeros(before.shape[:2], dtype=np.uint8)
+    gt[100:145, 140:185] = 255
+    for name, image in {"before": before, "after": after, "gt": gt, "valid": np.full_like(gt, 255)}.items():
+        assert cv2.imwrite(str(directory / f"{name}.png"), image)
+    (directory / "meta.json").write_text("{}", encoding="utf-8")
+    (prepared / "split.json").write_text('{"bright-scene": "test"}', encoding="utf-8")
+    params = tmp_path / "params"
+    params.mkdir()
+    (params / "tuned.json").write_text(json.dumps({
+        variant: {"working_long_side": 320, "diff_threshold": 80}
+        for variant in ("baseline", "plain", "robust")
+    }), encoding="utf-8")
+    results = tmp_path / "results"
+    subprocess.run([sys.executable, str(SCRIPT), "--skip-geometric"], cwd=tmp_path,
+                   env={**os.environ, "STREETCHANGE_DATA": str(tmp_path / "data"),
+                        "STREETCHANGE_RESULTS": str(results)}, check=True, capture_output=True)
+
+    with (results / "synthetic" / "photometric.csv").open(newline="", encoding="utf-8") as file:
+        scores = {row["detector"]: float(row["f1"]) for row in csv.DictReader(file)
+                  if row["variant"] == "plain" and row["kind"] == "brightness" and float(row["strength"]) == 1}
+    # Full brightening clips the background texture, leaving no features for fresh Registration.
+    assert set(scores) == {"orb", "sift"}
+    assert min(scores.values()) > 0.95
 
 
 def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
