@@ -20,6 +20,10 @@ class Params:
     blur_ksize: int = 5
     diff_threshold: int = 25
     morph_ksize: int = 3
+    ratio_test: float = 0.75
+    ransac_threshold_px: float = 3.0
+    max_features: int = 2000
+    min_region_area: int = 100
 
     def to_dict(self) -> dict[str, int | float]:
         return asdict(self)
