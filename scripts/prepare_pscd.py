@@ -113,8 +113,8 @@ def read_layer(path, shape, *, optional=False):
     return layer
 
 
-def sensor_footprint(raw, output, names, published_mask):
-    first = read(raw / "t0" / names[0], cv2.IMREAD_COLOR)
+def sensor_footprint(raw, output, first_name, train_names, published_mask):
+    first = read(raw / "t0" / first_name, cv2.IMREAD_COLOR)
     if published_mask.is_file():
         mask = read(published_mask, cv2.IMREAD_GRAYSCALE)
         height, width = first.shape[:2]
@@ -126,18 +126,21 @@ def sensor_footprint(raw, output, names, published_mask):
     if supplied is not None:
         return supplied != 0
 
-    # Accumulate every panorama from both times, including those in split buffers.
+    if not train_names:
+        raise ValueError("Cannot estimate PSCD sensor footprint without retained train panoramas")
+    first = read(raw / "t0" / train_names[0], cv2.IMREAD_COLOR)
+    # Estimate from both times of the retained train panorama pairs.
     totals = np.zeros(first.shape, np.float64)
     squares = np.zeros_like(totals)
     for time in ("t0", "t1"):
-        for name in names:
+        for name in train_names:
             path = raw / time / name
             image = read(path, cv2.IMREAD_COLOR)
             if image.shape != first.shape:
                 raise ValueError(f"Cannot estimate PSCD sensor footprint: dimensions differ at {path}")
             cv2.accumulate(image, totals)
             cv2.accumulateSquare(image, squares)
-    count = 2 * len(names)
+    count = 2 * len(train_names)
     mean = totals / count
     variance = squares / count - mean**2
     stable = (variance.max(axis=2) <= SENSOR_STD_THRESHOLD**2).astype(np.uint8)
@@ -366,8 +369,9 @@ def prepare(raw, output, *, min_vehicle_size, split_buffer, published_mask, revi
     crop_dir = output / "vehicles" / "train"
     crop_dir.mkdir(parents=True)
     crop_count = 0
-    sensor = sensor_footprint(raw, output, names, published_mask)
     boundaries, dropped, revisits, partitions = choose_split(raw, names, split_buffer, revisit_min_inliers)
+    train_names = [name for name in names if partitions.get(int(Path(name).stem)) == "train"]
+    sensor = sensor_footprint(raw, output, names[0], train_names, published_mask)
     revisit_drops = {record["dropped_index"] for record in revisits}
     print(f"Cross-split revisits: dropped {len(revisit_drops)} panoramas "
           f"from {len(revisits)} confirmed matches", flush=True)

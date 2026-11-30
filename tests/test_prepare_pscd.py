@@ -208,22 +208,27 @@ def test_split_boundaries_leave_panorama_buffers(tmp_path):
     assert all(abs(a - b) > 20 for a in assignments for b in assignments if assignments[a] != assignments[b])
 
 
-def test_estimates_sensor_footprint_from_all_panoramas(tmp_path):
+def test_estimates_sensor_footprint_from_train_panoramas_only(tmp_path):
     raw = tmp_path / "raw" / "PSCD"
     shape = (90, 180)
     footprint = np.zeros(shape, bool)
     footprint[55:, 86:94] = True
-    for index in (0, 1):
+    for index in (0, 1, 10, 20):
         for time, value in (("t0", 25), ("t1", 225 if index else 25)):
             image = np.full((*shape, 3), value, np.uint8)
-            image[footprint] = 190 if index == 1 and time == "t1" else 100
+            if index >= 10:
+                image[footprint] = 0
+            else:
+                image[footprint] = 190 if index == 1 and time == "t1" else 100
             image[36:40, 86:94] = 100  # Stable area disconnected from the bottom.
             write(raw, time, image, index)
             write(raw, f"label_{time}", np.ones(shape, np.uint8), index)
         write(raw, "mask", np.full(shape, 255, np.uint8), index)
     write_classes(raw, "ignore", "structure")
 
-    prepared = prepare(tmp_path)
+    prepared = prepare(tmp_path, "--split-buffer", "0")
+    split = json.loads((prepared / "split.json").read_text())
+    assert [split[f"{index:08}_000"] for index in (0, 1, 10, 20)] == ["train", "train", "dev", "test"]
     sensor = cv2.imread(str(prepared / "sensor_mask.png"), cv2.IMREAD_GRAYSCALE)
     expected = cv2.dilate(footprint.astype(np.uint8), np.ones((17, 17), np.uint8))
     np.testing.assert_array_equal(sensor, expected * 255)

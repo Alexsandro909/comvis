@@ -170,6 +170,7 @@ Cross-split visual revisits with at least 40 RANSAC inliers by default drop the 
 Between dev and test, the split with more panorama pairs after buffering supplies the drop, with ties resolved in favor of keeping dev.
 Boundary selection targets 60/20/20 within three percentage points per split after both kinds of drops.
 The report records the selected boundary indices and final panorama-pair and View counts for each split.
+When no sensor mask is supplied, PSCD estimates the sensor footprint from retained train panorama pairs only.
 
 ## Results layout (`results/`, read by Evaluate)
 
