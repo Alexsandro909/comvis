@@ -16,6 +16,7 @@ import numpy as np
 import streetchange
 from streetchange import FeatureDetector, Variant, analyze, load_params, score
 from streetchange.datasets import available_datasets, list_pairs, load_pair
+from streetchange.params import tuning_metadata
 from streetchange.paths import results_dir
 
 
@@ -108,6 +109,7 @@ def main():
     start = perf_counter()
     created = datetime.now(timezone.utc).isoformat()
     params = {variant: load_params(variant) for variant in Variant}
+    provenance = tuning_metadata(params)
     combinations = {
         variant: list(FeatureDetector) if variant != Variant.BASELINE else [FeatureDetector.SIFT]
         for variant in Variant
@@ -157,6 +159,8 @@ def main():
             for variant, detectors in combinations.items() if detectors
         },
     }
+    if provenance:
+        manifest["tuning"] = provenance
     partial = args.limit is not None or args.dataset is not None
     directory = args.out if args.out is not None else results_dir() / (
         "eval-partial" if partial else "eval"

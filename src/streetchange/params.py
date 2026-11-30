@@ -51,12 +51,28 @@ class Params:
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:8]
 
 
-def load_params(variant: Variant, path: str | Path = "params/tuned.json") -> Params:
+TUNED_PARAMS_PATH = Path("params/tuned.json")
+
+
+def _read_tuned_params(path):
     try:
         with Path(path).open(encoding="utf-8") as file:
             tuned = json.load(file)
     except FileNotFoundError:
-        return Params()
+        return {}
+    return tuned
+
+
+def load_params(variant: Variant, path: str | Path = "params/tuned.json") -> Params:
+    tuned = _read_tuned_params(path)
     return Params.from_dict(tuned.get(variant, {}))
+
+
+def tuning_metadata(params: dict[Variant, Params]) -> dict:
+    """Read provenance only when the tuning file describes the supplied Params."""
+    tuned = _read_tuned_params(TUNED_PARAMS_PATH)
+    if all(Params.from_dict(tuned.get(variant, {})) == value for variant, value in params.items()):
+        return tuned.get("_meta", {})
+    return {}
 
 

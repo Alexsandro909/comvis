@@ -56,6 +56,13 @@ else:
 
     summary = pd.read_csv(directory / "summary.csv", dtype={"params_id": str})
     st.caption("Test split. Metrics and runtime are averaged per Image Pair.")
+    tuning = run.get("tuning", {})
+    datasets = tuning.get("dataset")
+    if isinstance(datasets, str):
+        datasets = [datasets]
+    if datasets and tuning.get("split") and tuning.get("created"):
+        names = ", ".join(DATASET_NAMES.get(dataset, dataset) for dataset in datasets)
+        st.caption(f"Tuned on {names} ({tuning['split']} split), created {tuning['created']}.")
     for dataset, rows in summary.groupby("dataset", sort=False):
         st.subheader(DATASET_NAMES.get(dataset, dataset))
         if dataset == "vlcmucd":
