@@ -105,7 +105,7 @@ if st.toggle("Show Suppressed Regions", value=False):
     for item in result.suppressed:
         x, y, w, h = map_bbox(item.region.bbox, result.scale, original_size=(width, height))
         cv2.rectangle(overlay, (x, y), (min(width - 1, x + w - 1), min(height - 1, y + h - 1)), (128, 128, 128), 2)
-        label = f"suppressed: {item.reason.value}"
+        label = item.label
         font, font_scale = cv2.FONT_HERSHEY_SIMPLEX, 0.5
         (text_width, text_height), baseline = cv2.getTextSize(label, font, font_scale, 1)
         if text_width >= width or text_height + baseline >= height:

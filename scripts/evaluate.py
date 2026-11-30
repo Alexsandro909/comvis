@@ -150,11 +150,107 @@ def _photometric_results(pairs, manifest, params, transient_detector, sample_siz
     return rows, provenance
 
 
+def _display_photo(photo):
+    height, width = photo.shape[:2]
+    scale = min(1, 1024 / max(height, width))
+    if scale == 1:
+        return photo
+    size = (max(1, round(width * scale)), max(1, round(height * scale)))
+    return cv2.resize(photo, size, interpolation=cv2.INTER_AREA)
+
+
+def _overlay(before, mask, color):
+    overlay = before.copy()
+    overlay[mask] = (0.45 * before[mask] + 0.55 * np.array(color)).astype(np.uint8)
+    return overlay
+
+
+def _worst_images(pair, analysis):
+    before = _display_photo(pair.before)
+    height, width = before.shape[:2]
+    size = (width, height)
+    gt = _resize_labels(pair.gt.astype(np.uint8), size).astype(bool)
+    prediction = _resize_labels(analysis.mask.astype(np.uint8), size).astype(bool)
+    suppressed = before.copy()
+    working_height, working_width = analysis.mask.shape
+    scale_x, scale_y = width / working_width, height / working_height
+    for item in analysis.suppressed:
+        x, y, w, h = item.region.bbox
+        left, top = int(x * scale_x), int(y * scale_y)
+        right = min(width, max(left + 1, round((x + w) * scale_x)))
+        bottom = min(height, max(top + 1, round((y + h) * scale_y)))
+        mask = _resize_labels(item.region.mask.astype(np.uint8), (right - left, bottom - top))
+        crop = suppressed[top:bottom, left:right]
+        crop[mask != 0] = (128, 128, 128)
+        cv2.rectangle(suppressed, (left, top), (right - 1, bottom - 1), (150, 150, 150), 1)
+        label = item.label
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        label_width = cv2.getTextSize(label, font, 0.45, 1)[0][0]
+        origin = (max(0, min(left, width - label_width)), min(height - 1, max(12, top - 3)))
+        cv2.putText(suppressed, label, origin, font, 0.45, (0, 0, 0), 3, cv2.LINE_AA)
+        cv2.putText(suppressed, label, origin, font, 0.45, (230, 230, 230), 1, cv2.LINE_AA)
+    images = {
+        "before": before,
+        "after": _display_photo(pair.after),
+        "gt": _overlay(before, gt, (50, 230, 50)),
+        "prediction": _overlay(before, prediction, (0, 170, 255)),
+        "suppressed": suppressed,
+    }
+    encoded = {}
+    for name, image in images.items():
+        success, buffer = cv2.imencode(".png", image)
+        if not success:
+            raise OSError(f"Cannot encode {name} for Image Pair {pair.pair_id}")
+        encoded[name] = buffer.tobytes()
+    return encoded
+
+
+def _keep_worst(examples, count, pair, analysis, row):
+    key = (row["f1"], row["pair_id"])
+    if len(examples) == count and key >= examples[-1][0]:
+        return
+    reasons = [item.reason for item in analysis.suppressed]
+    examples.append((key, {**row, "suppressed_reasons": reasons}, _worst_images(pair, analysis)))
+    examples.sort(key=lambda example: example[0])
+    if len(examples) > count:
+        examples.pop()
+
+
+def _stage_worst(directory, groups, created):
+    directory.mkdir()
+    for (dataset, variant, detector), examples in groups.items():
+        for rank, (_, info, images) in enumerate(examples, start=1):
+            folder = directory / dataset / f"{variant}-{detector}" / f"{rank}_{info['pair_id']}"
+            folder.mkdir(parents=True)
+            for name, image in images.items():
+                (folder / f"{name}.png").write_bytes(image)
+            (folder / "info.json").write_text(
+                json.dumps({**info, "rank": rank, "created": created}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+
+
+def _publish_worst(staged, destination):
+    # Keeping the previous tree beside the staging tree also removes obsolete ranks
+    # when the TemporaryDirectory is cleaned up after a successful publication.
+    previous = staged.with_name("previous")
+    if destination.exists():
+        destination.rename(previous)
+    try:
+        staged.rename(destination)
+    except OSError:
+        if previous.exists():
+            previous.rename(destination)
+        raise
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     datasets = available_datasets()
     parser.add_argument("--dataset", choices=datasets, help="Evaluate one prepared dataset")
     parser.add_argument("--limit", type=int, help="Maximum test Image Pairs per dataset")
+    parser.add_argument("--worst-count", type=int, default=5,
+                        help="Lowest-F1 test Image Pairs to save per combination (default: 5)")
     parser.add_argument("--skip-geometric", action="store_true", help="Skip the geometric experiment")
     parser.add_argument("--geometric-sample-size", type=int, default=20,
                         help="Maximum dev Image Pairs per dataset (default: 20)")
@@ -170,12 +266,15 @@ def main():
         parser.error("--photometric-sample must be positive")
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be a positive integer")
+    if args.worst_count < 1:
+        parser.error("--worst-count must be a positive integer")
     if args.geometric_sample_size < 1:
         parser.error("--geometric-sample-size must be a positive integer")
     partial = args.limit is not None or args.dataset is not None
     root = args.out if args.out is not None else results_dir()
     directory = root / ("eval-partial" if partial else "eval")
     synthetic = root / ("synthetic-partial" if partial else "synthetic")
+    worst = root / ("worst-partial" if partial else "worst")
 
     selected = [args.dataset] if args.dataset else datasets
     pairs = {dataset: list_pairs(dataset, split="test")[:args.limit] for dataset in selected}
@@ -195,6 +294,7 @@ def main():
 
     print(f"Evaluating {total} test Image Pairs", flush=True)
     groups = defaultdict(list)
+    worst_groups = defaultdict(list)
     rows = []
     completed = 0
     for dataset, pair_ids in pairs.items():
@@ -218,7 +318,9 @@ def main():
                         break
                     row = _pair_row(pair, analysis)
                     rows.append(row)
-                    groups[dataset, variant, row["detector"]].append(row)
+                    key = (dataset, variant, row["detector"])
+                    groups[key].append(row)
+                    _keep_worst(worst_groups[key], args.worst_count, pair, analysis, row)
             completed += 1
             if completed == 1 or completed % 10 == 0 or completed == total:
                 print(f"{completed}/{total} Image Pairs ({dataset}: {pair_id})", flush=True)
@@ -228,6 +330,7 @@ def main():
         "split": "test",
         "limit": args.limit,
         "dataset_filter": args.dataset,
+        "worst_count": args.worst_count,
         "datasets": [dataset for dataset, pair_ids in pairs.items() if pair_ids],
         "params": {
             variant: {**params[variant].to_dict(), "id": params[variant].id()}
@@ -259,6 +362,8 @@ def main():
     directory.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
         staging = Path(stack.enter_context(TemporaryDirectory(dir=directory)))
+        worst_staging = Path(stack.enter_context(TemporaryDirectory(dir=root))) / "worst"
+        _stage_worst(worst_staging, worst_groups, created)
         (staging / "run.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         _write_csv(staging / "per_pair.csv", PER_PAIR_COLUMNS, rows)
         _write_csv(staging / "summary.csv", SUMMARY_COLUMNS, map(_summary_row, groups.values()))
@@ -287,7 +392,9 @@ def main():
                 json.dumps(photometric_provenance, indent=2) + "\n", encoding="utf-8")
             synthetic_files.extend(("photometric.csv", "photometric.json"))
 
+        _publish_worst(worst_staging, worst)
         for name in ("per_pair.csv", "summary.csv"):
+
             (staging / name).replace(directory / name)
         for name in synthetic_files:
             (synthetic_staging / name).replace(synthetic / name)
