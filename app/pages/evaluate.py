@@ -1,6 +1,8 @@
 import json
 
 import pandas as pd
+import numpy as np
+import plotly.express as px
 import streamlit as st
 
 from streetchange.paths import results_dir
@@ -25,6 +27,7 @@ DATASET_NAMES = {"vlcmucd": "VL-CMU-CD", "pscd": "PSCD"}
 
 st.title("Evaluate")
 root = results_dir()
+selected_run = None
 saved_runs = {
     label: directory
     for label, directory in (
@@ -40,6 +43,7 @@ else:
         directory = saved_runs[st.selectbox("Saved run", list(saved_runs))]
     else:
         directory = next(iter(saved_runs.values()))
+    selected_run = directory.name
 
     manifest = directory / "run.json"
     run = json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else {}
@@ -71,3 +75,35 @@ else:
         table["Pipeline Variant"] = table["Pipeline Variant"].str.capitalize()
         table["Feature detector"] = table["Feature detector"].replace({"sift": "SIFT", "orb": "ORB"})
         st.dataframe(table, hide_index=True, width="stretch")
+
+st.subheader("Geometric Registration robustness")
+synthetic_runs = {label: path for label, path in (
+    ("Full geometric experiment", root / "synthetic" / "geometric.csv"),
+    ("Partial geometric experiment", root / "synthetic-partial" / "geometric.csv"),
+) if path.is_file() and path.with_suffix(".json").is_file()
+    and (selected_run is None or (selected_run == "eval-partial") == (label == "Partial geometric experiment"))}
+if selected_run is not None:
+    synthetic_runs = {label: path for label, path in synthetic_runs.items()
+                      if json.loads(path.with_suffix(".json").read_text(encoding="utf-8")).get("created") == run.get("created")}
+if not synthetic_runs:
+    st.info("No saved geometric experiment results. Run `uv run python scripts/evaluate.py`.")
+else:
+    selected = (st.selectbox("Geometric results", list(synthetic_runs))
+                if len(synthetic_runs) > 1 else next(iter(synthetic_runs)))
+    data = pd.read_csv(synthetic_runs[selected])
+    provenance = json.loads(synthetic_runs[selected].with_suffix(".json").read_text(encoding="utf-8"))
+    data["success"] = data["success"].astype(str).str.lower().eq("true")
+    data["corner_error_px"] = pd.to_numeric(data["corner_error_px"], errors="coerce").replace([np.inf, -np.inf], np.nan)
+    counts = ", ".join(f"{DATASET_NAMES.get(dataset, dataset)}: {count}" for dataset, count in provenance["datasets"].items())
+    st.caption(f"Created {provenance['created']}; dev Image Pairs: {counts}. "
+               "Perturbed at working resolution. Failed Registration counts against success rate; "
+               "mean corner error excludes failures without an estimate.")
+    for kind, group in data.groupby("kind", sort=False):
+        st.markdown(f"**{kind.capitalize()}**")
+        means = group.groupby(["detector", "magnitude"], as_index=False).agg(
+            corner_error_px=("corner_error_px", "mean"), success=("success", "mean"))
+        for metric, label in (("corner_error_px", "Mean corner error (px)"),
+                              ("success", "Registration success rate")):
+            fig = px.line(means, x="magnitude", y=metric, color="detector", markers=True,
+                          labels={"magnitude": "Magnitude", metric: label, "detector": "Feature detector"})
+            st.plotly_chart(fig, width="stretch")
