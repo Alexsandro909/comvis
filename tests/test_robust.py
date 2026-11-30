@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from streetchange import Direction, FeatureDetector, Params, Variant, analyze
+from streetchange import Direction, FeatureDetector, Params, Variant, analyze, load_params
 from tests.synth import adjust_brightness, adjust_gamma, paste_square, shadow, textured_scene, warp
 
 
@@ -158,3 +158,19 @@ def test_robust_keeps_a_real_square_after_global_darkening():
     assert len(result.regions) == 1
     np.testing.assert_allclose(result.regions[0].bbox, (130, 90, 60, 60), atol=3)
     assert result.mask[95:145, 135:185].mean() > 0.5
+
+@pytest.mark.parametrize("detector", list(FeatureDetector))
+@pytest.mark.parametrize("reversed_pair", [False, True])
+def test_robust_ignores_a_shadow_in_either_photo(detector, reversed_pair):
+    before = textured_scene(1024, 768)
+    red = np.random.default_rng(42).integers(140, 241, (360, 420), dtype=np.uint8)
+    before[210:570, 290:710] = np.stack((red // 12, red // 12 + 1, red), axis=-1)
+    after = shadow(before, [(290, 210), (709, 210), (709, 569), (290, 569)], strength=0.94)
+    after[210:570, 290:710, 0] = after[210:570, 290:710, 1] + 1
+    if reversed_pair:
+        before, after = after, before
+
+    result = analyze(before, after, detector=detector, params=load_params(Variant.ROBUST))
+
+    assert not result.low_confidence
+    assert not result.regions

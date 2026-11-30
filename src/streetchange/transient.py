@@ -1,5 +1,7 @@
 """Classical Transient Object detection."""
 
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 
 import cv2
@@ -11,6 +13,8 @@ from ._vehicle import MODEL_FILENAME, VehicleDetector
 
 
 class _PeopleDetector:
+    vehicle_model_sha256 = None
+
     def __init__(self):
         self.hog = cv2.HOGDescriptor()
         self.hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
@@ -39,18 +43,25 @@ class _PeopleDetector:
 
 
 class _CombinedDetector:
-    def __init__(self, people, vehicles):
+    def __init__(self, people, vehicles, vehicle_model_sha256):
         self.people = people
         self.vehicles = vehicles
+        self.vehicle_model_sha256 = vehicle_model_sha256
 
     def detect(self, image):
         return self.people.detect(image) + self.vehicles.detect(image)
 
 
 def default_transient_detector(models_dir=None):
-    """Return HOG people detection plus vehicle detection if a local model exists."""
+    """Return HOG people detection plus vehicle detection if a local model exists.
+
+    The detector exposes vehicle_model_sha256 for the bytes it loaded, or None.
+    """
     people = _PeopleDetector()
     path = (paths.models_dir() if models_dir is None else Path(models_dir)) / MODEL_FILENAME
-    if path.is_file():
-        return _CombinedDetector(people, VehicleDetector(joblib.load(path)))
-    return people
+    try:
+        model_bytes = path.read_bytes()
+    except FileNotFoundError:
+        return people
+    vehicles = VehicleDetector(joblib.load(BytesIO(model_bytes)))
+    return _CombinedDetector(people, vehicles, sha256(model_bytes).hexdigest())
