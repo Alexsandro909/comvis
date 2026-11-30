@@ -45,3 +45,32 @@ def test_robust_ignores_a_local_shadow():
 
     assert result.regions == []
     assert not result.mask.any()
+
+
+def test_robust_ignores_a_one_pixel_residual_shift():
+    before = textured_scene()
+    before[130:310, 150:470] = (150, 90, 45)
+    before[130:310, 300:470] = (35, 180, 230)
+    after = before.copy()
+    after[133:307, 300] = before[133:307, 299]
+
+    result = analyze(before, after, params=Params(working_long_side=640))
+
+    assert not result.low_confidence
+    assert result.regions == []
+    assert not result.mask.any()
+
+
+@pytest.mark.parametrize("detector", list(FeatureDetector))
+def test_robust_ignores_warp_borders_on_an_unchanged_pair(detector):
+    before = textured_scene()
+    before[:, :90] = 240
+    after = warp(before, np.array([[1.0, 0, 38.25], [0, 1.0, -24.25], [0, 0, 1.0]]))
+
+    result = analyze(before, after, detector=detector, params=Params(working_long_side=640))
+
+    assert not result.low_confidence
+    assert not result.valid[:, :39].any()
+    assert not result.valid[-26:].any()
+    assert result.regions == []
+    assert not result.mask.any()

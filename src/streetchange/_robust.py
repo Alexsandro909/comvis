@@ -13,18 +13,14 @@ def compare_robust(
     before_lab = cv2.cvtColor(before, cv2.COLOR_BGR2LAB)
     after_lab = cv2.cvtColor(after, cv2.COLOR_BGR2LAB)
     cues = (
-        (_gradient(before_gray, params), _gradient(after_gray, params)),
-        (before_lab[..., 1:].astype(np.float32), after_lab[..., 1:].astype(np.float32)),
-        (_census(before_gray), _census(after_gray)),
+        (_gradient(before_gray, params), _gradient(after_gray, params), params.robust_gradient_floor),
+        (before_lab[..., 1:].astype(np.float32), after_lab[..., 1:].astype(np.float32), params.robust_chroma_floor),
+        (_census(before_gray), _census(after_gray), params.robust_census_floor),
     )
     votes = np.zeros(valid.shape, dtype=np.uint8)
-    # Reserve one vote for each independently thresholded cue.
-    for first, second in cues:
+    for first, second, floor in cues:
         distance = _neighbourhood_distance(first, second, valid, params.robust_search_radius)
-        samples = distance[valid]
-        if samples.size:
-            threshold, _ = cv2.threshold(samples, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
-            votes += distance > threshold
+        votes += _cue_vote(distance, valid, floor)
 
     eligible = valid & ~_shadow_pixels(before, after, params)
     mask = ((votes >= 2) & eligible).astype(np.uint8)
@@ -80,9 +76,19 @@ def _neighbourhood_distance(
             np.minimum(forward[a], distance, out=forward[a], where=comparable)
             np.minimum(backward[b], distance, out=backward[b], where=comparable)
 
-    distance = np.where(valid, np.maximum(forward, backward), 0)
-    # OpenCV Otsu accepts integer samples. Scale each cue over the available range.
-    return cv2.normalize(distance, None, 0, 255, cv2.NORM_MINMAX, dtype=cv2.CV_8U)
+    return np.where(valid, np.maximum(forward, backward), 0)
+
+
+def _cue_vote(distance: np.ndarray, valid: np.ndarray, floor: float) -> np.ndarray:
+    # Otsu always splits a nonconstant histogram, even when every distance is
+    # caused by resampling or quantization. Require a minimum cue distance too.
+    peak = float(distance.max())
+    if peak <= floor:
+        return np.zeros_like(valid)
+    scale = 255 / peak
+    samples = np.rint(distance[valid] * scale).astype(np.uint8)
+    threshold, _ = cv2.threshold(samples, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+    return (distance > floor) & (np.rint(distance * scale) > threshold)
 
 
 def _shadow_pixels(before: np.ndarray, after: np.ndarray, params: Params) -> np.ndarray:

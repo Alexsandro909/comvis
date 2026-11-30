@@ -25,6 +25,9 @@ class Params:
     max_features: int = 2000
     min_region_area: int = 100
     robust_search_radius: int = 2
+    robust_gradient_floor: float = 0.25
+    robust_chroma_floor: float = 6.0
+    robust_census_floor: int = 1
     shadow_min_value_drop: float = 0.2
     shadow_hue_tolerance: int = 8
     shadow_saturation_tolerance: int = 24
