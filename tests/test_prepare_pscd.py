@@ -25,6 +25,10 @@ def write_classes(raw, *names):
     (raw / "labels_vista2PSCD_66to11.json").write_text(json.dumps({"labels_vista2PSCD": classes}))
 
 
+def write_empty_sensor(raw, shape):
+    assert cv2.imwrite(str(raw / "sensor_mask.png"), np.zeros(shape, np.uint8))
+
+
 def prepare(data, *options):
     subprocess.run(
         [sys.executable, str(SCRIPT), *options],
@@ -50,6 +54,7 @@ def test_prepares_eight_rectilinear_views_with_aligned_masks(tmp_path, cropped):
         write(raw, f"label_{folder}", np.zeros_like(mask))
     write(raw, "mask", mask)
     write_classes(raw, "ignore")
+    write_empty_sensor(raw, mask.shape)
 
     prepared = prepare(tmp_path)
     split = json.loads((prepared / "split.json").read_text())
@@ -101,6 +106,7 @@ def test_adapts_ground_truth_and_preserves_vehicle_pixels_for_scoring(tmp_path, 
     write(raw, "label_t0", np.where(labels == 1, labels, 0).astype(np.uint8))
     write(raw, "label_t1", np.where(labels == 8, labels, 0).astype(np.uint8))
     write(raw, "privacy_mask_t1", privacy)
+    write_empty_sensor(raw, mask.shape)
     classes = [{"name": name} for name in (
         "ignore", "moving-object--vehicle", "moving-object--vehicle-group", "barrier",
         "structure", "lane-marking", "object-traffic", "object-others", "human"
@@ -143,6 +149,7 @@ def test_location_split_and_vehicle_instance_crops(tmp_path):
             write(raw, f"label_{folder}", labels, index)
             write(raw, f"label_instance_{folder}", instances, index)
         write(raw, "mask", (labels != 0).astype(np.uint8) * 255, index)
+    write_empty_sensor(raw, labels.shape)
 
     prepared = prepare(tmp_path, "--split-buffer", "0")
     split = json.loads((prepared / "split.json").read_text())
@@ -195,3 +202,30 @@ def test_split_boundaries_leave_panorama_buffers(tmp_path):
     assert dropped["dropped_indices"] == [80, 89, 90, 99, 110, 119, 120, 129]
     assert set(assignments) == set(indices) - set(dropped["dropped_indices"])
     assert all(abs(a - b) > 20 for a in assignments for b in assignments if assignments[a] != assignments[b])
+
+
+def test_estimates_sensor_footprint_from_all_panoramas(tmp_path):
+    raw = tmp_path / "raw" / "PSCD"
+    shape = (90, 180)
+    footprint = np.zeros(shape, bool)
+    footprint[55:, 86:94] = True
+    for index in (0, 1):
+        for time, value in (("t0", 25), ("t1", 225 if index else 25)):
+            image = np.full((*shape, 3), value, np.uint8)
+            image[footprint] = 100
+            image[36:40, 86:94] = 100  # Stable area disconnected from the bottom.
+            write(raw, time, image, index)
+            write(raw, f"label_{time}", np.ones(shape, np.uint8), index)
+        write(raw, "mask", np.full(shape, 255, np.uint8), index)
+    write_classes(raw, "ignore", "structure")
+
+    prepared = prepare(tmp_path)
+    sensor = cv2.imread(str(prepared / "sensor_mask.png"), cv2.IMREAD_GRAYSCALE)
+    np.testing.assert_array_equal(sensor, footprint.astype(np.uint8) * 255)
+    assert (prepared / "sensor_composite.png").is_file()
+    view = prepared / "pairs" / "00000000_000"
+    valid = cv2.imread(str(view / "valid.png"), cv2.IMREAD_GRAYSCALE)
+    gt = cv2.imread(str(view / "gt.png"), cv2.IMREAD_GRAYSCALE)
+    assert valid[650, 512] == 0
+    assert valid[240, 512] == 255
+    assert gt[650, 512] == 255

@@ -17,6 +17,7 @@ from streetchange.paths import data_dir
 WIDTH, HEIGHT = 1024, 768
 HEADINGS = range(0, 360, 45)
 BLOCK_SIZE = 10
+SENSOR_STD_THRESHOLD = 8.0  # BGR intensity levels on the 0–255 scale, per channel.
 VEHICLE = "moving-object--vehicle"
 TRANSIENT_LABELS = {
     VEHICLE, "moving-object--vehicle-group", "human", "group-of-human", "human-in-vehicle"
@@ -103,6 +104,39 @@ def read_layer(path, shape, *, optional=False):
     return layer
 
 
+def sensor_footprint(raw, output, names):
+    first = read(raw / "t0" / names[0], cv2.IMREAD_COLOR)
+    supplied = read_layer(raw / "sensor_mask.png", first.shape[:2], optional=True)
+    if supplied is not None:
+        return supplied != 0
+
+    # Accumulate every panorama from both times, including those in split buffers.
+    totals = np.zeros(first.shape, np.float64)
+    squares = np.zeros_like(totals)
+    for time in ("t0", "t1"):
+        for name in names:
+            path = raw / time / name
+            image = read(path, cv2.IMREAD_COLOR)
+            if image.shape != first.shape:
+                raise ValueError(f"Cannot estimate PSCD sensor footprint: dimensions differ at {path}")
+            cv2.accumulate(image, totals)
+            cv2.accumulateSquare(image, squares)
+    count = 2 * len(names)
+    mean = totals / count
+    variance = squares / count - mean**2
+    stable = (variance.max(axis=2) <= SENSOR_STD_THRESHOLD**2).astype(np.uint8)
+    _, components = cv2.connectedComponents(stable, connectivity=8)
+    bottom = np.unique(components[-1])
+    footprint = np.isin(components, bottom[bottom != 0])
+
+    write(output / "sensor_mask.png", footprint.astype(np.uint8) * 255)
+    composite = mean.round().astype(np.uint8)
+    composite[footprint] = 0.45 * composite[footprint] + 0.55 * np.array([0, 0, 255])
+    write(output / "sensor_composite.png", composite)
+    print(f"Derived sensor footprint: {footprint.mean():.4%} of panorama pixels", flush=True)
+    return footprint
+
+
 def assignments(names):
     blocks = sorted({int(Path(name).stem) // BLOCK_SIZE for name in names})
     first = max(1, round(len(blocks) * 0.6))
@@ -169,7 +203,7 @@ def prepare(raw, output, *, min_vehicle_size, split_buffer):
     crop_dir = output / "vehicles" / "train"
     crop_dir.mkdir(parents=True)
     crop_count = 0
-    sensor_path = raw / "sensor_mask.png"
+    sensor = sensor_footprint(raw, output, names)
     split = {}
     maps = {}
     for name in names:
@@ -181,10 +215,7 @@ def prepare(raw, output, *, min_vehicle_size, split_buffer):
         if before.shape != after.shape or gt.shape != before.shape[:2]:
             raise ValueError(f"Mismatched panorama and mask dimensions for {name}")
         gt = gt != 0
-        valid = np.ones(gt.shape, dtype=bool)
-        sensor = read_layer(sensor_path, gt.shape, optional=True)
-        if sensor is not None:
-            valid &= sensor == 0
+        valid = ~sensor
         instances = []
         vehicles = []
         for time in ("t0", "t1"):
