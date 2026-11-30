@@ -5,6 +5,7 @@ import numpy as np
 
 from ._regions import extract_regions
 from ._registration import register
+from ._robust import compare_robust
 from .params import Params, load_params
 from .types import Analysis, FeatureDetector, TransientObjectDetector, Variant
 
@@ -20,8 +21,6 @@ def analyze(
 ) -> Analysis:
     """Analyze an Image Pair in working Before coordinates."""
     start = perf_counter()
-    if variant not in (Variant.BASELINE, Variant.PLAIN):
-        raise NotImplementedError(f"The {variant} Pipeline Variant is not implemented yet.")
     if params is None:
         params = load_params(variant)
 
@@ -45,13 +44,16 @@ def analyze(
         # with Before pixels so warp padding cannot affect blur or morphology.
         comparison_after = np.where(valid[..., None], warped_after, working_before)
 
-    mask, scores = _compare_brightness(working_before, comparison_after, params)
+    if variant == Variant.ROBUST:
+        mask, scores = compare_robust(working_before, comparison_after, valid, params)
+    else:
+        mask, scores = _compare_brightness(working_before, comparison_after, params)
     mask[~valid] = 0
     mask, regions = extract_regions(mask, scores, params)
 
     return Analysis(
         variant=variant,
-        detector=detector if variant == Variant.PLAIN else None,
+        detector=detector if registration is not None else None,
         before=working_before,
         warped_after=warped_after,
         mask=mask,

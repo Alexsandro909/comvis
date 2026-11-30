@@ -24,6 +24,7 @@ class Params:
     ransac_threshold_px: float = 3.0
     max_features: int = 2000
     min_region_area: int = 100
+    robust_search_radius: int = 2
 
     def to_dict(self) -> dict[str, int | float]:
         return asdict(self)

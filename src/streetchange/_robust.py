@@ -1,0 +1,84 @@
+import cv2
+import numpy as np
+
+from .params import Params
+
+
+def compare_robust(
+    before: np.ndarray, after: np.ndarray, valid: np.ndarray, params: Params
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compare an Image Pair whose After has already been filled outside overlap."""
+    before_gray = cv2.cvtColor(before, cv2.COLOR_BGR2GRAY)
+    after_gray = cv2.cvtColor(after, cv2.COLOR_BGR2GRAY)
+    before_lab = cv2.cvtColor(before, cv2.COLOR_BGR2LAB)
+    after_lab = cv2.cvtColor(after, cv2.COLOR_BGR2LAB)
+    cues = (
+        (_gradient(before_gray, params), _gradient(after_gray, params)),
+        (before_lab[..., 1:].astype(np.float32), after_lab[..., 1:].astype(np.float32)),
+        (_census(before_gray), _census(after_gray)),
+    )
+    votes = np.zeros(valid.shape, dtype=np.uint8)
+    # Reserve one vote for each independently thresholded cue.
+    for first, second in cues:
+        distance = _neighbourhood_distance(first, second, valid, params.robust_search_radius)
+        samples = distance[valid]
+        if samples.size:
+            threshold, _ = cv2.threshold(samples, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+            votes += distance > threshold
+
+    mask = ((votes >= 2) & valid).astype(np.uint8)
+    size = (params.morph_ksize, params.morph_ksize)
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, size)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+    return mask.astype(bool), votes.astype(np.float32) / 3
+
+
+def _gradient(gray: np.ndarray, params: Params) -> np.ndarray:
+    # Log luminance makes Sobel derivatives insensitive to multiplicative lighting.
+    log_gray = np.log1p(gray.astype(np.float32))
+    dx = cv2.Sobel(log_gray, cv2.CV_32F, 1, 0)
+    dy = cv2.Sobel(log_gray, cv2.CV_32F, 0, 1)
+    size = (params.blur_ksize, params.blur_ksize)
+    magnitude = cv2.blur(cv2.magnitude(dx, dy), size)
+    # The signed derivatives encode orientation and the pooled magnitude captures texture loss.
+    return np.stack((magnitude, dx, dy), axis=-1)
+
+
+def _census(gray: np.ndarray) -> np.ndarray:
+    height, width = gray.shape
+    padded = cv2.copyMakeBorder(gray, 1, 1, 1, 1, cv2.BORDER_REPLICATE)
+    code = np.zeros_like(gray)
+    bit = 1
+    for y in range(3):
+        for x in range(3):
+            if (y, x) == (1, 1):
+                continue
+            code |= (padded[y:y + height, x:x + width] > gray).astype(np.uint8) * bit
+            bit <<= 1
+    return code
+
+
+def _neighbourhood_distance(
+    first: np.ndarray, second: np.ndarray, valid: np.ndarray, radius: int
+) -> np.ndarray:
+    """Take the nearest match in each direction and retain the larger discrepancy."""
+    height, width = valid.shape
+    forward = np.full(valid.shape, np.inf, dtype=np.float32)
+    backward = forward.copy()
+    bit_counts = np.array([value.bit_count() for value in range(256)], dtype=np.uint8)
+    for dy in range(-min(radius, height - 1), min(radius, height - 1) + 1):
+        for dx in range(-min(radius, width - 1), min(radius, width - 1) + 1):
+            a = np.s_[max(0, -dy):min(height, height - dy), max(0, -dx):min(width, width - dx)]
+            b = np.s_[max(0, dy):min(height, height + dy), max(0, dx):min(width, width + dx)]
+            if first.ndim == 2:
+                distance = bit_counts[first[a] ^ second[b]]
+            else:
+                distance = np.abs(first[a] - second[b]).sum(axis=-1)
+            comparable = valid[a] & valid[b]
+            np.minimum(forward[a], distance, out=forward[a], where=comparable)
+            np.minimum(backward[b], distance, out=backward[b], where=comparable)
+
+    distance = np.where(valid, np.maximum(forward, backward), 0)
+    # OpenCV Otsu accepts integer samples. Scale each cue over the available range.
+    return cv2.normalize(distance, None, 0, 255, cv2.NORM_MINMAX, dtype=cv2.CV_8U)
