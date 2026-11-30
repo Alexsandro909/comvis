@@ -1,4 +1,5 @@
 ﻿import csv
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,7 @@ import subprocess
 import sys
 
 import cv2
+import joblib
 import numpy as np
 import pytest
 from streamlit.testing.v1 import AppTest
@@ -107,11 +109,14 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
     }), encoding="utf-8")
     results = tmp_path / "results"
 
+    models = tmp_path / "models"
+
     def run(*args, check=True):
         return subprocess.run(
             [sys.executable, str(SCRIPT), "--skip-geometric", *args],
             cwd=tmp_path,
-            env={**os.environ, "STREETCHANGE_DATA": str(data), "STREETCHANGE_RESULTS": str(results)},
+            env={**os.environ, "STREETCHANGE_DATA": str(data), "STREETCHANGE_RESULTS": str(results),
+                 "STREETCHANGE_MODELS": str(models)},
             capture_output=True,
             text=True,
             check=check,
@@ -150,6 +155,15 @@ def test_evaluation_writes_test_split_scores_and_params(tmp_path, monkeypatch):
 
     manifest = json.loads((results / "eval" / "run.json").read_text(encoding="utf-8"))
     tuned_id = Params.from_dict(tuned).id()
+    assert manifest["vehicle_model"] == {"loaded": False, "sha256": None}
+    models.mkdir()
+    model = models / "vehicle_hog_svm.joblib"
+    descriptor = cv2.HOGDescriptor((80, 64), (16, 16), (8, 8), (8, 8), 9)
+    joblib.dump({"svm": np.zeros(descriptor.getDescriptorSize() + 1, dtype=np.float32),
+                 "threshold": 1.0}, model)
+    run("--limit", "1", "--skip-photometric", "--out", str(tmp_path / "model-results"))
+    partial = json.loads((tmp_path / "model-results" / "eval-partial" / "run.json").read_text(encoding="utf-8"))
+    assert partial["vehicle_model"] == {"loaded": True, "sha256": sha256(model.read_bytes()).hexdigest()}
     assert manifest["split"] == "test"
     assert manifest["limit"] is None
     assert manifest["dataset_filter"] is None

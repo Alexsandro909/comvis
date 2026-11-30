@@ -5,8 +5,7 @@ import numpy as np
 import plotly.express as px
 import streamlit as st
 
-from streetchange.paths import models_dir, results_dir
-from streetchange.transient import MODEL_FILENAME
+from streetchange.paths import results_dir
 
 
 LABELS = {
@@ -223,18 +222,22 @@ worst_directory = root / ("worst-partial" if selected_run == "eval-partial" else
 _show_worst_examples(_saved_worst_examples(worst_directory, run.get("created") if selected_run else None))
 
 
-def _show_detector_results(report_path, per_pair_path):
+def _show_detector_results(report_path, per_pair_path, vehicle_model):
     st.subheader("Vehicle detector reliability and suppression")
     reliability, suppression = st.columns(2)
     with reliability:
-        if not report_path.is_file():
-            if (models_dir() / MODEL_FILENAME).is_file():
-                st.info("No vehicle detector scores saved yet. "
-                        "Run `uv run python scripts/train_vehicle_detector.py` to save dev scores.")
-            else:
-                st.info("No vehicle detector trained yet.")
+        report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.is_file() else None
+        if vehicle_model.get("loaded") is False:
+            st.info("This run was people-only.")
+        elif not vehicle_model.get("sha256"):
+            st.info("Vehicle model provenance is unavailable for this run.")
+        elif report is None:
+            st.info("No vehicle detector scores saved yet.")
+        elif not report.get("model_sha256"):
+            st.info("The saved vehicle detector report is for an unknown model.")
+        elif report["model_sha256"] != vehicle_model["sha256"]:
+            st.info("The saved vehicle detector report is for a different model.")
         else:
-            report = json.loads(report_path.read_text(encoding="utf-8"))
             sample = f"PSCD {report['split']} split"
             if "n_views" in report:
                 if "n_photos" in report:
@@ -269,4 +272,5 @@ def _show_detector_results(report_path, per_pair_path):
 
 
 _show_detector_results(root / "detector" / "vehicle.json",
-                       directory / "per_pair.csv" if selected_run else None)
+                       directory / "per_pair.csv" if selected_run else None,
+                       run.get("vehicle_model", {}))
