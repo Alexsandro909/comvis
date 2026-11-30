@@ -1,4 +1,4 @@
-"""Read Image Pairs from the shared prepared dataset layout."""
+"""Read prepared PSCD Views and VL-CMU-CD Image Pairs."""
 
 from dataclasses import dataclass
 import json

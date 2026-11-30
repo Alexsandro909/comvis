@@ -8,6 +8,8 @@ import cv2
 import numpy as np
 import pytest
 
+from streetchange.datasets import available_datasets, list_pairs, load_pair
+
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "prepare_pscd.py"
 
@@ -60,7 +62,7 @@ def test_prepares_eight_rectilinear_views_with_aligned_masks(tmp_path, cropped):
     np.testing.assert_allclose(edge_rows, 247, atol=6)
     assert np.mean((before[:, :, 0] > 127) == (gt != 0)) > 0.99
 
-def test_adapts_ground_truth_and_preserves_vehicle_pixels_for_scoring(tmp_path):
+def test_adapts_ground_truth_and_preserves_vehicle_pixels_for_scoring(tmp_path, monkeypatch):
     raw = tmp_path / "raw" / "PSCD"
     image = np.full((90, 180, 3), 123, np.uint8)
     labels = np.zeros(image.shape[:2], np.uint8)
@@ -82,12 +84,15 @@ def test_adapts_ground_truth_and_preserves_vehicle_pixels_for_scoring(tmp_path):
     )]
     (raw / "labels_vista2PSCD_66to11.json").write_text(json.dumps({"labels_vista2PSCD": classes}))
 
-    view = prepare(tmp_path) / "pairs" / "00000000_000"
-    gt = cv2.imread(str(view / "gt.png"), cv2.IMREAD_UNCHANGED)
-    valid = cv2.imread(str(view / "valid.png"), cv2.IMREAD_UNCHANGED)
+    prepare(tmp_path)
+    monkeypatch.setenv("STREETCHANGE_DATA", str(tmp_path))
+    assert "pscd" in available_datasets()
+    assert "00000000_000" in list_pairs("pscd", "train")
+    view = load_pair("pscd", "00000000_000")
+    assert view.gt.dtype == view.valid.dtype == np.bool_
     # In the middle row x=400 and x=625 see the vehicle and person.
-    assert gt[384, [260, 400, 512, 625, 765]].tolist() == [255, 0, 0, 0, 255]
-    assert valid[384, [260, 400, 512, 625, 765]].tolist() == [255, 255, 0, 255, 255]
+    assert view.gt[384, [260, 400, 512, 625, 765]].tolist() == [True, False, False, False, True]
+    assert view.valid[384, [260, 400, 512, 625, 765]].tolist() == [True, True, False, True, True]
 
 def test_location_split_and_vehicle_instance_crops(tmp_path):
     raw = tmp_path / "raw" / "PSCD"

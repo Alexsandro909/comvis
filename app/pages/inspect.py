@@ -7,13 +7,16 @@ from streetchange import FeatureDetector, Variant, analyze, load_photo, map_bbox
 from streetchange.datasets import available_datasets, list_pairs, load_pair
 
 
+DATASET_NAMES = {"pscd": "PSCD", "vlcmucd": "VL-CMU-CD"}
+
+
 def _select_image_pair():
     datasets = available_datasets()
     source = "Upload photographs"
     if datasets:
         source = st.radio("Image Pair source", [source, "Dataset pair"], horizontal=True)
     if source == "Dataset pair":
-        dataset = st.selectbox("Dataset", datasets)
+        dataset = st.selectbox("Dataset", datasets, format_func=lambda name: DATASET_NAMES.get(name, name))
         try:
             pairs_by_split = {
                 split: pairs for split in ("dev", "test", "train")
@@ -57,6 +60,8 @@ def _show_dataset_scores(result, pair):
         column.metric(label, f"{value:.3f}")
     if pair.dataset == "vlcmucd":
         st.caption("VL-CMU-CD ground truth includes vehicles and people as changes.")
+    elif pair.dataset == "pscd":
+        st.caption("PSCD ground truth treats vehicle and person labels as unchanged.")
 
 st.title("Inspect")
 before, after, dataset_pair = _select_image_pair()
