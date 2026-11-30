@@ -142,3 +142,25 @@ def test_plain_direction_ignores_invalid_boundary(detector):
     assert not result.low_confidence
     assert len(result.regions) == 1
     assert result.regions[0].direction == Direction.MODIFIED
+
+@pytest.mark.parametrize("detector", list(FeatureDetector))
+def test_plain_direction_excludes_edges_seeded_outside_overlap(detector):
+    before = textured_scene()
+    columns = np.arange(180)
+    fade = np.clip((155 - columns) / 40, 0, 1)
+    # Only the part of this edge outside the overlap is strong enough to
+    # seed Canny. Hysteresis can otherwise follow it into the Change Region.
+    contrast = 25 + 100 * np.clip((32 - columns) / 8, 0, 1)
+    lower_half = (np.arange(before.shape[0]) >= 240)[:, None]
+    before[:, :180] = (30 + contrast * fade * lower_half).astype(np.uint8)[..., None]
+    changed = before.copy()
+    changed[:, :180] = (30 + 150 * fade).astype(np.uint8)[None, :, None]
+    homography = np.array([[1.0, 0, 38], [0, 1.0, 0], [0, 0, 1.0]])
+    after = warp(changed, homography)
+
+    result = analyze(before, after, variant=Variant.PLAIN, detector=detector,
+                     params=Params(working_long_side=640, direction_floor=0.001))
+
+    assert not result.low_confidence
+    assert len(result.regions) == 1
+    assert result.regions[0].direction == Direction.MODIFIED

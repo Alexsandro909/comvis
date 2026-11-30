@@ -28,7 +28,6 @@ class Params:
     direction_floor: float = 0.002
     direction_canny_low: int = 50
     direction_canny_high: int = 150
-    direction_ratio: float = 0.25
     direction_min_pixels: int = 50
     direction_ring_px: int = 4
 
