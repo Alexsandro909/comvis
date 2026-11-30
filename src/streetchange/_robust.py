@@ -21,52 +21,55 @@ def compare_robust(
 
 def _prepare_cues(before, after, valid, params):
     before_gray = cv2.cvtColor(before, cv2.COLOR_BGR2GRAY)
-    saturated = ((before <= 5) | (before >= 250) | (after <= 5) | (after >= 250)).any(axis=-1)
-    unsaturated = valid & ~saturated
-    tone_curve = _estimate_tone_curve(before, after, unsaturated)
-    usable = valid
+    fit_pixels = valid & ~((before <= 5) | (before >= 250) | (after <= 5) | (after >= 250)).any(axis=-1)
+    tone_curve = _estimate_tone_curve(before, after, fit_pixels)
+    intensity_valid = valid
     corrected_after = after
     if tone_curve is not None:
-        # Clipping makes the inverse tone ambiguous. Fill those pixels for
-        # spatial filtering and exclude them from voting after a tone fit.
-        usable = unsaturated
-        corrected_after = np.where(usable[..., None], cv2.LUT(after, tone_curve), before)
+        before_clipped = (before == 0) | (before == 255)
+        after_clipped = (after == 0) | (after == 255)
+        intensity_valid = valid & ~(before_clipped ^ after_clipped).any(axis=-1)
+        corrected_after = cv2.LUT(after, tone_curve)
     after_gray = cv2.cvtColor(corrected_after, cv2.COLOR_BGR2GRAY)
+    # One-sided clipping loses luminance gradients and local intensity ordering.
+    # Fill the holes before computing those spatial descriptors.
+    after_gray = np.where(intensity_valid, after_gray, before_gray)
     before_lab = cv2.cvtColor(before, cv2.COLOR_BGR2LAB)
     after_lab = cv2.cvtColor(corrected_after, cv2.COLOR_BGR2LAB)
     # A pooled Sobel descriptor needs its blur window plus one Sobel pixel.
     # Census uses a 3x3 window, so the Sobel guard also covers census.
     feature_valid = _interior(valid, params.blur_ksize // 2 + 1)
     search_radius = params.robust_search_radius
-    comparable = feature_valid & usable
+    intensity_features = feature_valid & intensity_valid
 
     gradient_distance = _neighbourhood_distance(
-        _gradient(before_gray, params), _gradient(after_gray, params), comparable, search_radius
+        _gradient(before_gray, params), _gradient(after_gray, params), intensity_features, search_radius
     )
     # Compress strong Sobel peaks so a dark outline cannot drown out interior texture loss.
     chroma_distance = _neighbourhood_distance(
         before_lab[..., 1:].astype(np.float32), after_lab[..., 1:].astype(np.float32),
-        comparable, search_radius,
+        feature_valid, search_radius,
     )
     census_distance = _neighbourhood_distance(
-        _census(before_gray), _census(after_gray), comparable, search_radius
+        _census(before_gray), _census(after_gray), intensity_features, search_radius
     )
     return (
         np.log1p(gradient_distance), chroma_distance, census_distance,
-        feature_valid, usable, _shadow_pixels(before, after, params),
+        feature_valid, intensity_valid, _shadow_pixels(before, after, params),
     )
 
 
 def _vote_and_clean(cues, params):
-    gradient_distance, chroma_distance, census_distance, feature_valid, usable, shadow = cues
+    gradient_distance, chroma_distance, census_distance, feature_valid, intensity_valid, shadow = cues
     # Opening and closing each apply two kernel passes.
     reach = params.robust_search_radius + 4 * (params.morph_ksize // 2)
-    vote_valid = _interior(feature_valid, reach) & usable
+    vote_valid = _interior(feature_valid, reach)
+    intensity_vote_valid = vote_valid & intensity_valid
     votes = _cue_vote(
-        gradient_distance, vote_valid, np.log1p(params.robust_gradient_floor)
+        gradient_distance, intensity_vote_valid, np.log1p(params.robust_gradient_floor)
     ).astype(np.uint8)
     votes += _cue_vote(chroma_distance, vote_valid, params.robust_chroma_floor)
-    votes += _cue_vote(census_distance, vote_valid, params.robust_census_floor)
+    votes += _cue_vote(census_distance, intensity_vote_valid, params.robust_census_floor)
 
     eligible = vote_valid & ~shadow
     mask = ((votes >= params.robust_min_votes) & eligible).astype(np.uint8)

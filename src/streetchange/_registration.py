@@ -6,10 +6,18 @@ from .types import FeatureDetector, RegistrationQuality
 
 
 def register(
-    before: np.ndarray, after: np.ndarray, detector: FeatureDetector, params: Params
+    before: np.ndarray, after: np.ndarray, detector: FeatureDetector, params: Params,
+    *, homography: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, RegistrationQuality, bool]:
     """Return the warped After, valid region, Registration quality and Low Confidence."""
-    estimate = _estimate_homography(before, after, detector, params)
+    fixed = homography is not None
+    if fixed:
+        homography = np.asarray(homography, dtype=np.float64)
+        if homography.shape != (3, 3) or not np.isfinite(homography).all():
+            raise ValueError("homography must be a finite 3x3 matrix")
+        estimate = homography, 0, 0.0
+    else:
+        estimate = _estimate_homography(before, after, detector, params)
     height, width = before.shape[:2]
     if estimate is None:
         homography, inlier_count, inlier_ratio = np.eye(3), 0, 0.0
@@ -28,7 +36,9 @@ def register(
         kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (2 * radius + 1, 2 * radius + 1))
         coverage = cv2.erode(coverage, kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0)
     quality = RegistrationQuality(inlier_count, inlier_ratio, overlap, homography)
-    low_confidence = estimate is None or inlier_count < params.min_inliers or overlap < params.min_overlap
+    low_confidence = overlap < params.min_overlap or (
+        not fixed and (estimate is None or inlier_count < params.min_inliers)
+    )
     return warped_after, coverage.astype(bool), quality, low_confidence
 
 
