@@ -1,8 +1,10 @@
 """Grid search each Pipeline Variant on prepared dev Image Pairs."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timezone
+from functools import partial
 from itertools import product
 import json
 from pathlib import Path
@@ -59,14 +61,35 @@ def _accumulate(totals, candidates, variant, prepared, gt, annotated):
         totals[i] += _pixel_scores(prediction, gt, valid)[2]
 
 
+def _pair_scores(pair_id, *, dataset, defaults, grids):
+    pair = load_pair(dataset, pair_id)
+    totals = {variant: np.zeros(len(candidates)) for variant, candidates in grids.items()}
+    baseline = _prepare_pair(pair.before, pair.after, None, defaults)
+    h, w = baseline.valid.shape
+    gt, annotated = (
+        cv2.resize(mask.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST).astype(bool)
+        for mask in (pair.gt, pair.valid)
+    )
+    _accumulate(totals[Variant.BASELINE], grids[Variant.BASELINE], Variant.BASELINE,
+                baseline, gt, annotated)
+    for detector in FeatureDetector:
+        prepared = _prepare_pair(pair.before, pair.after, detector, defaults)
+        for variant in (Variant.PLAIN, Variant.ROBUST):
+            _accumulate(totals[variant], grids[variant], variant, prepared, gt, annotated)
+    return totals
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--limit", type=int, default=150, help="Maximum dev Image Pairs per dataset (default: 150)")
     parser.add_argument("--seed", type=int, default=0, help="Seed for dev subsampling (default: 0)")
+    parser.add_argument("--jobs", type=int, default=4, help="Image Pairs processed concurrently (default: 4)")
     parser.add_argument("--out", type=Path, default=Path("params/tuned.json"), help="Output Params JSON")
     args = parser.parse_args()
     if args.limit < 1:
         parser.error("--limit must be positive")
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
 
     samples = {}
     for dataset in available_datasets():
@@ -82,22 +105,14 @@ def main():
     means = {variant: [] for variant in Variant}
     for dataset, ids in samples.items():
         totals = {variant: np.zeros(len(candidates)) for variant, candidates in grids.items()}
-        for i, pair_id in enumerate(ids, 1):
-            pair = load_pair(dataset, pair_id)
-            baseline = _prepare_pair(pair.before, pair.after, None, defaults)
-            h, w = baseline.valid.shape
-            gt, annotated = (
-                cv2.resize(mask.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST).astype(bool)
-                for mask in (pair.gt, pair.valid)
-            )
-            _accumulate(totals[Variant.BASELINE], grids[Variant.BASELINE], Variant.BASELINE,
-                        baseline, gt, annotated)
-            for detector in FeatureDetector:
-                prepared = _prepare_pair(pair.before, pair.after, detector, defaults)
-                for variant in (Variant.PLAIN, Variant.ROBUST):
-                    _accumulate(totals[variant], grids[variant], variant, prepared, gt, annotated)
-            if i == 1 or i % 10 == 0 or i == len(ids):
-                print(f"{dataset}: {i}/{len(ids)} dev Image Pairs", flush=True)
+        score_pair = partial(_pair_scores, dataset=dataset, defaults=defaults, grids=grids)
+        # Aggregate in sample order regardless of how jobs finish.
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            for i, pair_scores in enumerate(pool.map(score_pair, ids), 1):
+                for variant in Variant:
+                    totals[variant] += pair_scores[variant]
+                if i == 1 or i % 10 == 0 or i == len(ids):
+                    print(f"{dataset}: {i}/{len(ids)} dev Image Pairs", flush=True)
         for variant in Variant:
             count = len(ids) if variant == Variant.BASELINE else len(ids) * len(FeatureDetector)
             means[variant].append(totals[variant] / count)
