@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+from itertools import combinations
 import json
 import os
 from pathlib import Path
@@ -159,19 +160,84 @@ def save_sensor(output, footprint, composite, source):
     print(f"{source} sensor footprint: {footprint.mean():.4%} of panorama pixels", flush=True)
 
 
-def assignments(names):
-    blocks = sorted({int(Path(name).stem) // BLOCK_SIZE for name in names})
-    first = max(1, round(len(blocks) * 0.6))
-    second = max(first, round(len(blocks) * 0.8))
-    partitions = {
-        block: split
-        for split, group in zip(
-            ("train", "dev", "test"), (blocks[:first], blocks[first:second], blocks[second:])
-        )
-        for block in group
+SPLITS = ("train", "dev", "test")
+TARGET_SHARES = (0.60, 0.20, 0.20)
+
+
+def partition_indices(indices, boundaries, buffer):
+    return {
+        index: SPLITS[sum(index >= boundary for boundary in boundaries)]
+        for index in indices
+        if all(not boundary - buffer <= index < boundary + buffer for boundary in boundaries)
     }
-    boundaries = [blocks[index] * BLOCK_SIZE for index in sorted({first, second}) if index < len(blocks)]
-    return partitions, boundaries
+
+
+def revisit_drops(partitions, matches):
+    sizes = Counter(partitions.values())
+    revisits = []
+    for (first, second), inliers in sorted(matches.items()):
+        first_split, second_split = partitions.get(first), partitions.get(second)
+        if first_split is None or second_split is None or first_split == second_split:
+            continue
+
+        def priority(split):
+            return split == "train", sizes[split], split == "test"
+
+        dropped, partner = (first, second) if priority(first_split) > priority(second_split) else (second, first)
+        revisits.append({"dropped_index": dropped, "partner_index": partner, "inliers": inliers})
+    return revisits
+
+
+def retained_partitions(partitions, revisits):
+    dropped = {record["dropped_index"] for record in revisits}
+    return {index: split for index, split in partitions.items() if index not in dropped}
+
+
+def split_error(partitions):
+    sizes = Counter(partitions.values())
+    total = len(partitions) or 1
+    errors = [abs(sizes[split] / total - target) for split, target in zip(SPLITS, TARGET_SHARES)]
+    return max(errors), sum(errors)
+
+
+def choose_split(raw, names, buffer, min_inliers):
+    indices = sorted(int(Path(name).stem) for name in names)
+    blocks = sorted({index // BLOCK_SIZE * BLOCK_SIZE for index in indices})
+    first = max(1, round(len(blocks) * 0.6))
+    second = round(len(blocks) * 0.8)
+    preferred = tuple(blocks[i] for i in sorted({first, second}) if i < len(blocks))
+    options = [
+        boundaries for boundaries in combinations(blocks[1:], 2)
+        if len(set(partition_indices(indices, boundaries, buffer).values())) == 3
+    ]
+    if not options:
+        options = [preferred]
+
+    features = panorama_features(raw, names) if len(blocks) > 1 else {}
+    checked = {}
+    confirmed = {}
+    best = None
+    # Reuse confirmed geometry to predict post-drop counts at new boundaries.
+    # Re-query each selected split because a different gallery can reveal new revisits.
+    for _ in range(min(6, len(options))):
+        def predicted_error(boundaries):
+            partitions = partition_indices(indices, boundaries, buffer)
+            retained = retained_partitions(partitions, revisit_drops(partitions, confirmed))
+            return split_error(retained), boundaries != preferred, boundaries
+
+        boundaries = min(options, key=predicted_error)
+        options.remove(boundaries)
+        partitions = partition_indices(indices, boundaries, buffer)
+        confirmed.update(find_revisits(features, partitions, min_inliers, checked))
+        revisits = revisit_drops(partitions, confirmed)
+        retained = retained_partitions(partitions, revisits)
+        error = split_error(retained)
+        if best is None or error < best[0]:
+            best = error, boundaries, partitions, revisits
+        if error[0] <= 0.03:
+            break
+    _, boundaries, partitions, revisits = best
+    return boundaries, set(indices) - partitions.keys(), revisits, retained_partitions(partitions, revisits)
 
 
 def revisit_inliers(first, second):
@@ -188,13 +254,7 @@ def revisit_inliers(first, second):
     return int(mask.sum()) if mask is not None else 0
 
 
-def find_revisits(raw, names, partitions, min_inliers):
-    split_sizes = Counter(partitions.values())
-    if len(split_sizes) < 2:
-        return []
-
-    # Cache SIFT once per Before panorama. Query every other split's
-    # descriptor index, then verify candidate pairs with exact matching.
+def panorama_features(raw, names):
     sift = cv2.SIFT_create(nfeatures=1800)
     features = {}
     for name in names:
@@ -205,6 +265,15 @@ def find_revisits(raw, names, partitions, min_inliers):
         keypoints, descriptors = sift.detectAndCompute(image, None)
         if descriptors is not None and len(descriptors) >= 2:
             features[int(Path(name).stem)] = np.float32([kp.pt for kp in keypoints]), descriptors
+
+    return features
+
+
+def find_revisits(features, partitions, min_inliers, checked):
+    split_sizes = Counter(partitions.values())
+    if len(split_sizes) < 2:
+        return {}
+    features = {index: feature for index, feature in features.items() if index in partitions}
 
     # Compare nearby cross-boundary indices directly. Rank longer-distance
     # candidates by feature votes to keep full geometric checks tractable.
@@ -231,21 +300,16 @@ def find_revisits(raw, names, partitions, min_inliers):
                     candidates.add(tuple(sorted((index, targets[target]))))
 
     print(f"Checking {len(candidates)} cross-split revisit candidates", flush=True)
-    preference = {"train": 2, "dev": 1, "test": 0}
-
-    def priority(index):
-        split = partitions[index]
-        return split_sizes[split], preference[split]
-
-    revisits = []
+    revisits = {}
     for first, second in sorted(candidates):
-        inliers = max(
-            revisit_inliers(features[first], features[second]),
-            revisit_inliers(features[second], features[first]),
-        )
-        if inliers >= min_inliers:
-            dropped, partner = sorted((first, second), key=priority)
-            revisits.append({"dropped_index": dropped, "partner_index": partner, "inliers": inliers})
+        pair = first, second
+        if pair not in checked:
+            checked[pair] = max(
+                revisit_inliers(features[first], features[second]),
+                revisit_inliers(features[second], features[first]),
+            )
+        if checked[pair] >= min_inliers:
+            revisits[pair] = checked[pair]
     return revisits
 
 
@@ -289,12 +353,6 @@ def prepare(raw, output, *, min_vehicle_size, split_buffer, published_mask, revi
     names = sorted(p.name for p in (raw / "t0").glob("*.png"))
     if not names or names != sorted(p.name for p in (raw / "t1").glob("*.png")):
         raise ValueError("PSCD t0 and t1 must contain matching PNG filenames")
-    blocks, boundaries = assignments(names)
-    dropped = {
-        int(Path(name).stem) for name in names
-        if any(boundary - split_buffer <= int(Path(name).stem) < boundary + split_buffer
-               for boundary in boundaries)
-    }
     classes = semantic_classes(raw, names)
     transient_ids = [classes[label] for label in TRANSIENT_LABELS if label in classes]
     # The released Change labels merge sky and void into Ignore, which also
@@ -309,9 +367,7 @@ def prepare(raw, output, *, min_vehicle_size, split_buffer, published_mask, revi
     crop_dir.mkdir(parents=True)
     crop_count = 0
     sensor = sensor_footprint(raw, output, names, published_mask)
-    candidates = [name for name in names if int(Path(name).stem) not in dropped]
-    partitions = {int(Path(name).stem): blocks[int(Path(name).stem) // BLOCK_SIZE] for name in candidates}
-    revisits = find_revisits(raw, candidates, partitions, revisit_min_inliers)
+    boundaries, dropped, revisits, partitions = choose_split(raw, names, split_buffer, revisit_min_inliers)
     revisit_drops = {record["dropped_index"] for record in revisits}
     print(f"Cross-split revisits: dropped {len(revisit_drops)} panoramas "
           f"from {len(revisits)} confirmed matches", flush=True)
@@ -319,7 +375,7 @@ def prepare(raw, output, *, min_vehicle_size, split_buffer, published_mask, revi
     maps = {}
     for name in names:
         index = Path(name).stem
-        if int(index) in dropped or int(index) in revisit_drops:
+        if int(index) not in partitions:
             continue
         before, after = (read(raw / time / name, cv2.IMREAD_COLOR) for time in ("t0", "t1"))
         gt = read(raw / "mask" / name, cv2.IMREAD_GRAYSCALE)
@@ -363,7 +419,7 @@ def prepare(raw, output, *, min_vehicle_size, split_buffer, published_mask, revi
             if all(layer is not None for layer in instances):
                 before_ids, after_ids = (project(layer) for layer in instances)
                 write(directory / "instances.png", change_instances(before_ids, after_ids, gt_view))
-                if blocks[block] == "train":
+                if partitions[int(index)] == "train":
                     for time, image, ids, vehicle_mask in zip(
                         ("before", "after"), (before_view, after_view), (before_ids, after_ids), vehicles
                     ):
@@ -380,9 +436,15 @@ def prepare(raw, output, *, min_vehicle_size, split_buffer, published_mask, revi
                 "valid_note": VALID_NOTE,
             }
             (directory / "meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
-            split[pair_id] = blocks[block]
+            split[pair_id] = partitions[int(index)]
     (output / "split.json").write_text(json.dumps(split, indent=2) + "\n", encoding="utf-8")
+    panorama_counts = Counter(partitions.values())
+    view_counts = Counter(split.values())
     buffer_metadata = {
+        "counts": {
+            partition: {"panorama_pairs": panorama_counts[partition], "views": view_counts[partition]}
+            for partition in SPLITS
+        },
         "panoramas_each_side": split_buffer,
         "boundary_indices": boundaries,
         "dropped_indices": sorted(dropped),
@@ -390,9 +452,8 @@ def prepare(raw, output, *, min_vehicle_size, split_buffer, published_mask, revi
         "dropped_revisits": revisits,
     }
     (output / "split_buffer.json").write_text(json.dumps(buffer_metadata, indent=2) + "\n", encoding="utf-8")
-    for partition in ("train", "dev", "test"):
-        views = sum(value == partition for value in split.values())
-        print(f"{partition}: {views // len(HEADINGS)} panorama pairs, {views} Views")
+    for partition in SPLITS:
+        print(f"{partition}: {panorama_counts[partition]} panorama pairs, {view_counts[partition]} Views")
     print(f"Total: {len(split)} Views, {crop_count} vehicle instance crops")
 
 

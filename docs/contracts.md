@@ -154,6 +154,7 @@ data/raw/VL-CMU-CD/ ...            as downloaded (never modified)
 data/raw/PSCD/ ...                 as downloaded (never modified)
 data/prepared/<dataset>/           dataset is "vlcmucd" or "pscd"
     split.json                     {"<pair_id>": "train" | "dev" | "test", ...}
+    split_buffer.json              PSCD only: split boundaries, buffer and revisit drops, and final counts
     pairs/<pair_id>/
         before.png  after.png      8-bit colour, written with cv2.imwrite
         gt.png                     uint8, 255 = Change, 0 = unchanged (PSCD: adapted per ADR-0001)
@@ -164,6 +165,11 @@ data/prepared/<dataset>/           dataset is "vlcmucd" or "pscd"
 ```
 
 All Views of one panorama pair (PSCD) and all pairs of one sequence (VL-CMU-CD) share a split.
+PSCD partitions contiguous 10-index location blocks and buffers 10 panorama indices on each side of each boundary by default.
+Cross-split visual revisits with at least 40 RANSAC inliers by default drop the train panorama when train is involved.
+Between dev and test, the split with more panorama pairs after buffering supplies the drop, with ties resolved in favor of keeping dev.
+Boundary selection targets 60/20/20 within three percentage points per split after both kinds of drops.
+The report records the selected boundary indices and final panorama-pair and View counts for each split.
 
 ## Results layout (`results/`, read by Evaluate)
 

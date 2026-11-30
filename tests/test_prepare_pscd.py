@@ -200,7 +200,10 @@ def test_split_boundaries_leave_panorama_buffers(tmp_path):
     assert set(assignments.values()) == {"train", "dev", "test"}
     dropped = json.loads((prepared / "split_buffer.json").read_text())
     assert dropped["panoramas_each_side"] == 10
-    assert dropped["dropped_indices"] == [80, 89, 90, 99, 110, 119, 120, 129]
+    assert dropped["dropped_indices"] == [
+        index for index in sorted(indices)
+        if any(boundary - 10 <= index < boundary + 10 for boundary in dropped["boundary_indices"])
+    ]
     assert set(assignments) == set(indices) - set(dropped["dropped_indices"])
     assert all(abs(a - b) > 20 for a in assignments for b in assignments if assignments[a] != assignments[b])
 
@@ -273,30 +276,31 @@ def test_explicit_sky_and_void_in_either_time_are_excluded_from_valid_only(tmp_p
     assert gt[384, [260, 400, 512, 625, 765]].tolist() == [255] * 5
 
 
-def test_cross_split_revisit_drops_the_panorama_from_the_smaller_split(tmp_path):
+def test_split_balances_retained_panorama_pairs_after_revisits(tmp_path):
     raw = tmp_path / "raw" / "PSCD"
-    random = np.random.default_rng(7)
-    shape = (256, 512)
-    scene = random.integers(0, 256, shape, dtype=np.uint8)
-    revisit = np.roll(scene, 42, axis=1)
-    for index in (0, 10, 20, 100, 200):
-        image = {0: scene, 10: scene, 200: revisit}.get(index)
-        if image is None:
-            image = random.integers(0, 256, shape, dtype=np.uint8)
+    random = np.random.default_rng(28)
+    shape = (180, 360)
+    empty = np.zeros(shape, np.uint8)
+    revisit = random.integers(0, 256, shape, dtype=np.uint8)
+    for index in range(0, 160, 10):
+        image = revisit if index in (0, 10, 150) else random.integers(0, 256, shape, dtype=np.uint8)
         for time in ("t0", "t1"):
             write(raw, time, image, index)
-            write(raw, f"label_{time}", np.zeros(shape, np.uint8), index)
-        write(raw, "mask", np.zeros(shape, np.uint8), index)
+            write(raw, f"label_{time}", empty, index)
+        write(raw, "mask", empty, index)
     write_classes(raw, "ignore")
     write_empty_sensor(raw, shape)
 
-    prepared = prepare(tmp_path, "--split-buffer", "0", "--revisit-min-inliers", "40")
+    prepared = prepare(tmp_path)
     manifest = json.loads((prepared / "split.json").read_text())
-    assert {int(pair.split("_")[0]) for pair in manifest} == {0, 10, 20, 100}
-    split_buffer = json.loads((prepared / "split_buffer.json").read_text())
-    assert split_buffer["revisit_min_inliers"] == 40
-    assert split_buffer["dropped_revisits"]
-    for revisit_record in split_buffer["dropped_revisits"]:
-        assert revisit_record["dropped_index"] == 200
-        assert revisit_record["partner_index"] in {0, 10}
-        assert revisit_record["inliers"] >= 40
+    assert "00000000_000" not in manifest
+    assert "00000010_000" not in manifest
+    assert manifest["00000150_000"] == "test"
+    report = json.loads((prepared / "split_buffer.json").read_text())
+    assert report["boundary_indices"] == [90, 130]
+    assert report["revisit_min_inliers"] == 40
+    assert {record["dropped_index"] for record in report["dropped_revisits"]} == {0, 10}
+    assert all(record["inliers"] >= 40 for record in report["dropped_revisits"])
+    for split, pairs in (("train", 6), ("dev", 2), ("test", 2)):
+        assert report["counts"][split] == {"panorama_pairs": pairs, "views": pairs * 8}
+        assert sum(value == split for value in manifest.values()) == pairs * 8
