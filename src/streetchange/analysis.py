@@ -49,7 +49,7 @@ def analyze(
     mask, scores = _compare_brightness(working_before, comparison_after, params)
     mask[~valid] = 0
     mask, regions = extract_regions(mask, scores, params)
-    regions = classify_directions(regions, working_before, comparison_after, params)
+    regions = classify_directions(regions, working_before, comparison_after, valid, params)
 
     return Analysis(
         variant=variant,
@@ -87,4 +87,5 @@ def _resize(image: np.ndarray, size: tuple[int, int]) -> np.ndarray:
         return image
     interpolation = cv2.INTER_AREA if width <= image.shape[1] and height <= image.shape[0] else cv2.INTER_LINEAR
     return cv2.resize(image, size, interpolation=interpolation)
+
 

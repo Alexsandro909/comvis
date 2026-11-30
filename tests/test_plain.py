@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 import pytest
 
-from streetchange import FeatureDetector, Params, Variant, analyze
+from streetchange import Direction, FeatureDetector, Params, Variant, analyze
 from tests.synth import paste_square, textured_scene, warp
 
 
@@ -101,3 +101,35 @@ def test_analysis_drops_small_and_thin_regions_from_the_mask(variant):
                       params=Params(working_long_side=320, min_region_area=40, blur_ksize=1, morph_ksize=1))
     assert {region.area for region in smaller.regions} == {49, 1600}
     assert smaller.mask.sum() == 1649
+
+
+@pytest.mark.parametrize("detector", list(FeatureDetector))
+def test_plain_direction_uses_warped_after(detector):
+    before = textured_scene()
+    before[160:260, 200:330] = 0
+    before = paste_square(before, 230, 180, 60, (100, 100, 100))
+    changed = paste_square(before, 230, 180, 60, (230, 230, 230))
+    homography = np.array([[1.0, 0, 70], [0, 1.0, -24], [0, 0, 1.0]])
+    after = warp(changed, homography)
+    result = analyze(before, after, variant=Variant.PLAIN, detector=detector,
+                     params=Params(working_long_side=640))
+    assert len(result.regions) == 1
+    assert result.regions[0].direction == Direction.MODIFIED
+
+
+@pytest.mark.parametrize("detector", list(FeatureDetector))
+def test_plain_direction_ignores_invalid_boundary(detector):
+    before = textured_scene()
+    before[100:350, :150] = 60
+    changed = before.copy()
+    changed[:, :150] = np.clip(changed[:, :150].astype(np.int16) + 60, 0, 255).astype(np.uint8)
+    homography = np.array([[1.0, 0, 38], [0, 1.0, -24], [0, 0, 1.0]])
+    after = warp(changed, homography)
+    result = analyze(before, after, variant=Variant.PLAIN, detector=detector,
+                     params=Params(working_long_side=640, direction_structure_floor=0.001, direction_min_edge_pixels=1))
+    region = max(result.regions, key=lambda region: region.area)
+    assert region.direction == Direction.MODIFIED
+
+
+
+
