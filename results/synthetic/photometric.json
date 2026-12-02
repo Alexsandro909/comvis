@@ -1,0 +1,20 @@
+{
+  "created": "2026-11-30T07:55:54.882770+00:00",
+  "split": "test",
+  "datasets": {
+    "pscd": 20,
+    "vlcmucd": 20
+  },
+  "n_pairs": 40,
+  "strengths": [
+    0,
+    0.25,
+    0.5,
+    0.75,
+    1.0
+  ],
+  "registration": "fixed",
+  "seed": 0,
+  "sample_size_per_dataset": 20,
+  "orb": true
+}

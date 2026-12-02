@@ -1,0 +1,190 @@
+{
+  "created": "2026-11-30T07:55:54.882770+00:00",
+  "split": "test",
+  "limit": null,
+  "dataset_filter": null,
+  "worst_count": 5,
+  "vehicle_model": {
+    "loaded": true,
+    "sha256": "5d6728a817d04b601bb7bcb4e36cc9336a59fe7637f13b64afa1902435086298"
+  },
+  "datasets": [
+    "pscd",
+    "vlcmucd"
+  ],
+  "params": {
+    "baseline": {
+      "working_long_side": 1024,
+      "min_inliers": 15,
+      "min_overlap": 0.5,
+      "border_erode_px": 2,
+      "suppress_overlap": 0.5,
+      "blur_ksize": 5,
+      "diff_threshold": 25,
+      "morph_ksize": 5,
+      "ratio_test": 0.75,
+      "ransac_threshold_px": 3.0,
+      "max_features": 2000,
+      "min_region_area": 350,
+      "direction_blur_ksize": 5,
+      "direction_floor": 0.002,
+      "direction_canny_low": 50,
+      "direction_canny_high": 150,
+      "direction_min_pixels": 50,
+      "direction_ring_px": 4,
+      "robust_search_radius": 2,
+      "robust_gradient_floor": 0.25,
+      "robust_chroma_floor": 6.0,
+      "robust_census_floor": 1,
+      "robust_min_votes": 2,
+      "shadow_min_value_drop": 0.2,
+      "shadow_hue_tolerance": 8,
+      "shadow_saturation_tolerance": 24,
+      "id": "6d765911"
+    },
+    "plain": {
+      "working_long_side": 1024,
+      "min_inliers": 15,
+      "min_overlap": 0.5,
+      "border_erode_px": 2,
+      "suppress_overlap": 0.5,
+      "blur_ksize": 5,
+      "diff_threshold": 25,
+      "morph_ksize": 5,
+      "ratio_test": 0.75,
+      "ransac_threshold_px": 3.0,
+      "max_features": 2000,
+      "min_region_area": 350,
+      "direction_blur_ksize": 5,
+      "direction_floor": 0.002,
+      "direction_canny_low": 50,
+      "direction_canny_high": 150,
+      "direction_min_pixels": 50,
+      "direction_ring_px": 4,
+      "robust_search_radius": 2,
+      "robust_gradient_floor": 0.25,
+      "robust_chroma_floor": 6.0,
+      "robust_census_floor": 1,
+      "robust_min_votes": 2,
+      "shadow_min_value_drop": 0.2,
+      "shadow_hue_tolerance": 8,
+      "shadow_saturation_tolerance": 24,
+      "id": "6d765911"
+    },
+    "robust": {
+      "working_long_side": 1024,
+      "min_inliers": 15,
+      "min_overlap": 0.5,
+      "border_erode_px": 2,
+      "suppress_overlap": 0.5,
+      "blur_ksize": 5,
+      "diff_threshold": 25,
+      "morph_ksize": 3,
+      "ratio_test": 0.75,
+      "ransac_threshold_px": 3.0,
+      "max_features": 2000,
+      "min_region_area": 100,
+      "direction_blur_ksize": 5,
+      "direction_floor": 0.002,
+      "direction_canny_low": 50,
+      "direction_canny_high": 150,
+      "direction_min_pixels": 50,
+      "direction_ring_px": 4,
+      "robust_search_radius": 2,
+      "robust_gradient_floor": 0.25,
+      "robust_chroma_floor": 6.0,
+      "robust_census_floor": 1,
+      "robust_min_votes": 2,
+      "shadow_min_value_drop": 0.2,
+      "shadow_hue_tolerance": 8,
+      "shadow_saturation_tolerance": 24,
+      "id": "3c4c771a"
+    }
+  },
+  "tuning": {
+    "baseline": {
+      "dataset": [
+        "pscd",
+        "vlcmucd"
+      ],
+      "split": "dev",
+      "created": "2026-11-30T07:44:51.671487+00:00",
+      "seed": 0,
+      "sample_size": {
+        "pscd": 150,
+        "vlcmucd": 150
+      },
+      "transient_suppression": true,
+      "dev_f1": {
+        "baseline": {
+          "default": 0.12791842847557006,
+          "tuned": 0.12909717774142404
+        },
+        "plain": {
+          "default": 0.12646218564037506,
+          "tuned": 0.12735955592128975
+        },
+        "robust": {
+          "default": 0.13151840591639663,
+          "tuned": 0.13151840591639663
+        }
+      }
+    },
+    "plain": {
+      "dataset": [
+        "pscd",
+        "vlcmucd"
+      ],
+      "split": "dev",
+      "created": "2026-11-30T07:44:51.671487+00:00",
+      "seed": 0,
+      "sample_size": {
+        "pscd": 150,
+        "vlcmucd": 150
+      },
+      "transient_suppression": true,
+      "dev_f1": {
+        "baseline": {
+          "default": 0.12791842847557006,
+          "tuned": 0.12909717774142404
+        },
+        "plain": {
+          "default": 0.12646218564037506,
+          "tuned": 0.12735955592128975
+        },
+        "robust": {
+          "default": 0.13151840591639663,
+          "tuned": 0.13151840591639663
+        }
+      }
+    },
+    "robust": {
+      "dataset": [
+        "pscd",
+        "vlcmucd"
+      ],
+      "split": "dev",
+      "created": "2026-11-30T07:44:51.671487+00:00",
+      "seed": 0,
+      "sample_size": {
+        "pscd": 150,
+        "vlcmucd": 150
+      },
+      "transient_suppression": true,
+      "dev_f1": {
+        "baseline": {
+          "default": 0.12791842847557006,
+          "tuned": 0.12909717774142404
+        },
+        "plain": {
+          "default": 0.12646218564037506,
+          "tuned": 0.12735955592128975
+        },
+        "robust": {
+          "default": 0.13151840591639663,
+          "tuned": 0.13151840591639663
+        }
+      }
+    }
+  }
+}

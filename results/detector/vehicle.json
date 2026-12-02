@@ -1,0 +1,38 @@
+{
+  "split": "dev",
+  "precision": 0.017324350336862367,
+  "recall": 0.004144123402785772,
+  "n_positive": 8687,
+  "n_negative": 192,
+  "n_views": 800,
+  "n_photos": 1600,
+  "threshold": 1.252078590914607,
+  "f0_5": 0.010588858168127538,
+  "scope": "Matched against PSCD changed-vehicle annotations (IoU \u2265 0.5). Unlabelled vehicles count as false positives, so measured precision is a lower bound.",
+  "iou_threshold": 0.5,
+  "tp": 36,
+  "fp": 2042,
+  "fn": 8651,
+  "n_train_positive": 2704,
+  "n_train_random_negative": 14699,
+  "n_train_hard_negative": 11040,
+  "calibration": {
+    "split": "train",
+    "location_blocks": [
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47
+    ],
+    "boundary_panorama": 390,
+    "buffer_panoramas_each_side": 10,
+    "n_views": 352,
+    "threshold": 1.252078590914607
+  },
+  "elapsed_s": 1145.6,
+  "model_sha256": "5d6728a817d04b601bb7bcb4e36cc9336a59fe7637f13b64afa1902435086298"
+}
