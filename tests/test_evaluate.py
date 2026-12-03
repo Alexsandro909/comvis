@@ -35,7 +35,8 @@ def test_photometric_uses_registration_from_the_unperturbed_pair(tmp_path, monke
     params = tmp_path / "params"
     params.mkdir()
     (params / "tuned.json").write_text(json.dumps({
-        variant: {"working_long_side": 320, "diff_threshold": 80}
+        # This bright textured scene is not sky; isolate fixed Registration reuse.
+        variant: {"working_long_side": 320, "diff_threshold": 80, "registration_sky_mask": False}
         for variant in ("baseline", "plain", "robust")
     }), encoding="utf-8")
     results = tmp_path / "results"

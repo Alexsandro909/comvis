@@ -23,6 +23,10 @@ class Params:
     ratio_test: float = 0.75
     ransac_threshold_px: float = 3.0
     max_features: int = 2000
+    min_warp_area_ratio: float = 0.5
+    max_warp_perspective: float = 0.3
+    registration_sky_mask: bool = True
+    nuisance_mask: bool = True
     min_region_area: int = 100
     direction_blur_ksize: int = 5
     direction_floor: float = 0.002

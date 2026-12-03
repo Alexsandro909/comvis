@@ -1,6 +1,7 @@
 import cv2
 import numpy as np
 
+from ._nuisance import sky_mask
 from .params import Params
 from .types import FeatureDetector, RegistrationQuality
 
@@ -18,6 +19,10 @@ def register(
         estimate = homography, 0, 0.0
     else:
         estimate = _estimate_homography(before, after, detector, params)
+        if estimate is not None and not _plausible_homography(estimate[0], after.shape[:2], params):
+            estimate = None
+        if estimate is not None:
+            estimate = (estimate[0] / estimate[0][2, 2], estimate[1], estimate[2])
     height, width = before.shape[:2]
     if estimate is None:
         homography, inlier_count, inlier_ratio = np.eye(3), 0, 0.0
@@ -55,11 +60,18 @@ def _estimate_homography(
         raise ValueError(f"Unknown feature detector: {detector}")
 
     try:
-        before_points, before_desc = extractor.detectAndCompute(cv2.cvtColor(before, cv2.COLOR_BGR2GRAY), None)
-        after_points, after_desc = extractor.detectAndCompute(cv2.cvtColor(after, cv2.COLOR_BGR2GRAY), None)
+        before_points, before_desc = extractor.detectAndCompute(
+            cv2.cvtColor(before, cv2.COLOR_BGR2GRAY), _detection_mask(before, params)
+        )
+        after_points, after_desc = extractor.detectAndCompute(
+            cv2.cvtColor(after, cv2.COLOR_BGR2GRAY), _detection_mask(after, params)
+        )
         if before_desc is None or after_desc is None or len(before_desc) < 2:
             return None
 
+        if detector == FeatureDetector.SIFT:
+            before_desc = np.sqrt(before_desc / (before_desc.sum(1, keepdims=True) + 1e-7)).astype(np.float32)
+            after_desc = np.sqrt(after_desc / (after_desc.sum(1, keepdims=True) + 1e-7)).astype(np.float32)
         neighbors = cv2.BFMatcher(norm).knnMatch(after_desc, before_desc, k=2)
         matches = [
             pair[0] for pair in neighbors
@@ -70,7 +82,10 @@ def _estimate_homography(
 
         source = np.float32([after_points[match.queryIdx].pt for match in matches])
         target = np.float32([before_points[match.trainIdx].pt for match in matches])
-        homography, inliers = cv2.findHomography(source, target, cv2.RANSAC, params.ransac_threshold_px)
+        homography, inliers = cv2.findHomography(
+            source, target, cv2.USAC_MAGSAC, params.ransac_threshold_px,
+            maxIters=10000, confidence=0.999,
+        )
     except cv2.error:
         return None
 
@@ -80,3 +95,27 @@ def _estimate_homography(
     if inlier_count < 4 or np.linalg.matrix_rank(homography) < 3:
         return None
     return homography, inlier_count, inlier_count / len(matches)
+
+
+def _detection_mask(image: np.ndarray, params: Params) -> np.ndarray | None:
+    if not params.registration_sky_mask:
+        return None
+    mask = ~sky_mask(image)
+    return mask.astype(np.uint8) * 255 if mask.mean() >= 0.05 else None
+
+
+def _plausible_homography(homography: np.ndarray, shape: tuple[int, int], params: Params) -> bool:
+    """Check estimated After-to-Before geometry before using it for Registration."""
+    if not np.isfinite(homography).all() or np.isclose(homography[2, 2], 0):
+        return False
+    homography = homography / homography[2, 2]
+    height, width = shape
+    if (abs(homography[2, 0]) * width > params.max_warp_perspective
+            or abs(homography[2, 1]) * height > params.max_warp_perspective):
+        return False
+    corners = np.float32([[[0, 0], [width - 1, 0], [width - 1, height - 1], [0, height - 1]]])
+    quad = cv2.perspectiveTransform(corners, homography)
+    if not np.isfinite(quad).all() or not cv2.isContourConvex(quad):
+        return False
+    area_ratio = cv2.contourArea(quad) / (width * height)
+    return params.min_warp_area_ratio <= area_ratio <= 1 / params.min_warp_area_ratio

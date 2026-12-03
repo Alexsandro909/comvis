@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 
 from ._direction import classify_directions
+from ._nuisance import sky_mask, vegetation_mask
 from ._regions import extract_regions
 from ._registration import register
 from ._robust import compare_robust
@@ -47,6 +48,12 @@ def analyze(
                          params, homography=homography)
     if variant == Variant.ROBUST:
         mask, scores = compare_robust(pair.before, pair.comparison_after, pair.valid, params)
+        if params.nuisance_mask:
+            nuisance = (
+                (sky_mask(pair.before) & sky_mask(pair.comparison_after))
+                | (vegetation_mask(pair.before) & vegetation_mask(pair.comparison_after))
+            )
+            mask[nuisance] = False
     else:
         difference = _brightness_difference(pair.before, pair.comparison_after, params.blur_ksize)
         mask, scores = _threshold_brightness(difference, params)
