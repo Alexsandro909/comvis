@@ -68,7 +68,7 @@ class TransientObjectDetector(Protocol):
 @dataclass(frozen=True, eq=False)
 class RegistrationQuality:
     inlier_count: int
-    inlier_ratio: float     # RANSAC inliers / matches surviving the ratio test; 0.0 if none
+    inlier_ratio: float     # MAGSAC inliers / matches surviving the ratio test; 0.0 if none
     overlap: float          # fraction of Before pixels covered by the warped After, in [0, 1]
     homography: np.ndarray  # 3x3 float64, After -> Before, working coordinates
 
@@ -100,16 +100,17 @@ def analyze(before: np.ndarray, after: np.ndarray, *,
 Rules for `analyze`:
 
 - **Working resolution**: the Before is resized so its long side is `params.working_long_side` (1024); the After is resized to the Before's working (W, H). Every Analysis field is in working Before coordinates; `scale` maps back to the original photo (`map_bbox(bbox, scale)` helper).
-- **Registration** (Plain, Robust): on any failure (too few matches, no homography), use the identity homography with `inlier_count=0`, `inlier_ratio=0.0`, and set `low_confidence=True`. **Low Confidence** when `inlier_count < params.min_inliers` or `overlap < params.min_overlap`. Low Confidence never removes Change Regions.
+- **Registration** (Plain, Robust): on any failure (too few matches, no homography, estimated homography fails the geometry check), use the identity homography with `inlier_count=0`, `inlier_ratio=0.0`, and set `low_confidence=True`. **Low Confidence** when `inlier_count < params.min_inliers` or `overlap < params.min_overlap`. Low Confidence never removes Change Regions. Estimated homographies must map the After corners to a convex quadrilateral with area ratio in `[params.min_warp_area_ratio, 1 / params.min_warp_area_ratio]` and normalised perspective terms within `params.max_warp_perspective`. Registration uses MAGSAC, RootSIFT descriptors for SIFT, and a sky detection mask when `params.registration_sky_mask=True` (falling back to no mask if fewer than 5% of pixels remain). Inspect hides Change Region boxes, the table and crops under Low Confidence by default; a toggle shows them anyway.
 - **Valid region**: warped-After coverage eroded by `params.border_erode_px`. Change pixels outside it are dropped before regions are extracted, so warp borders never become Change Regions.
 - **Fixed homography** (experiments only): when `homography` is given for Plain or Robust, feature Registration is skipped and that 3x3 After→Before homography in working coordinates is used (typically `analysis.registration.homography` from an unperturbed run). `RegistrationQuality` then reports `inlier_count=0`, `inlier_ratio=0.0`, the real `overlap`, the given homography, and `low_confidence` uses overlap only. Ignored for Baseline. The app never passes it.
+- **Nuisance masking** (Robust only): when `params.nuisance_mask=True`, clear sky-in-both and vegetation-in-both pixels after comparison and before Change Region extraction. Plain and Baseline are unchanged.
 - **Transient Objects**: `transient_detector=None` means no suppression. It is ignored for Baseline and Plain. Detection runs on `before` and on `warped_after`. A Change Region with at least `params.suppress_overlap` (0.5) of its area inside any single box becomes a Suppressed Region; when several boxes qualify, the reason comes from the box covering most of it. Detectors never create Change Regions. The app and the evaluation run pass `default_transient_detector()` for Robust; tests pass fakes.
 
 ### Params
 
 One frozen dataclass `Params` with a default for every field, shared by all variants (each variant reads only the fields it uses). SIFT and ORB within a variant use the same Params, so post-Registration settings are always shared.
 
-- Add fields with defaults; never rename them. Fields so far: `working_long_side=1024`, `min_inliers=15`, `min_overlap=0.5`, `border_erode_px`, `suppress_overlap=0.5`; tickets add the rest (thresholds, kernel sizes, ratio test, RANSAC threshold, minimum region area ...).
+- Add fields with defaults; never rename them. Fields so far: `working_long_side=1024`, `min_inliers=15`, `min_overlap=0.5`, `border_erode_px`, `suppress_overlap=0.5`, `min_warp_area_ratio=0.5`, `max_warp_perspective=0.3`, `registration_sky_mask=True`, `nuisance_mask=True`; tickets add the rest (thresholds, kernel sizes, ratio test, RANSAC threshold, minimum region area ...).
 - `Params.to_dict()`, `Params.from_dict(d)` (unknown keys ignored), `Params.id()`: an 8-hex-character hash of `to_dict()`, shown in Evaluate.
 - `load_params(variant, path="params/tuned.json") -> Params`: the tuned set for that variant, or defaults when the file or the variant is missing.
 - `params/tuned.json`: `{"_meta": {"dataset": ..., "split": "dev", "created": ...}, "baseline": {...}, "plain": {...}, "robust": {...}}`.

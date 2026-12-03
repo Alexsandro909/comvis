@@ -1,11 +1,12 @@
 from pathlib import Path
+from dataclasses import replace
 
 import cv2
 import numpy as np
 from streamlit.delta_generator import DeltaGenerator
 from streamlit.testing.v1 import AppTest
 
-from streetchange import Variant
+from streetchange import Params, Variant, analyze
 from tests.synth import paste_square, textured_scene, warp
 
 
@@ -47,3 +48,31 @@ def test_inspect_displays_original_resolution_preview_and_crops(tmp_path, monkey
     assert displayed[-1][0] == "Warped After"
     assert displayed[-1][1].shape == (h, w, 3)
     np.testing.assert_array_equal(displayed[-1][1][h // 2, w // 2], [230, 230, 230])
+
+
+def test_inspect_hides_low_confidence_regions_until_requested(tmp_path, monkeypatch):
+    monkeypatch.setenv("STREETCHANGE_DATA", str(tmp_path))
+    monkeypatch.setenv("STREETCHANGE_MODELS", str(tmp_path))
+    before = np.full((120, 160, 3), 40, np.uint8)
+    after = paste_square(before, 50, 40, 30)
+    result = analyze(before, after, variant=Variant.PLAIN, params=Params(working_long_side=160))
+    assert result.regions and result.low_confidence
+    monkeypatch.setattr("streetchange.analyze", lambda *args, **kwargs: result)
+    page = Path(__file__).resolve().parents[1] / "app/pages/inspect.py"
+    app = AppTest.from_file(str(page), default_timeout=30).run()
+    for key, photo in (("before_photo", before), ("after_photo", after)):
+        ok, encoded = cv2.imencode(".png", photo)
+        assert ok
+        app.file_uploader(key=key).upload(f"{key}.png", encoded.tobytes(), "image/png")
+    app.run()
+    assert not app.exception
+    assert "could not be aligned" in app.warning[0].value
+    assert not app.dataframe
+    assert len(app.image) == 4
+    next(toggle for toggle in app.toggle if toggle.label == "Show Change Regions anyway").set_value(True).run()
+    assert not app.exception
+    assert len(app.dataframe[0].value) == 1
+    assert len(app.image) == 6
+    result.registration = replace(result.registration, inlier_count=5)
+    app.run()
+    assert "too weak" in app.warning[0].value

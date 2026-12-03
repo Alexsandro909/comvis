@@ -18,7 +18,8 @@ def test_robust_localizes_a_square_after_registration(detector, square):
     after = warp(changed, homography)
 
     result = analyze(before, after, variant=Variant.ROBUST, detector=detector,
-                     params=Params(working_long_side=640))
+                     # Random green pixels are not vegetation in this cue test.
+                     params=Params(working_long_side=640, nuisance_mask=False))
 
     assert result.detector == detector
     assert not result.low_confidence
@@ -72,9 +73,12 @@ def test_robust_ignores_a_one_pixel_residual_shift():
     after = before.copy()
     after[100:350, 180:440] = before[100:350, 179:439]
 
-    result = analyze(before, after, params=Params(working_long_side=640))
+    # Keep the residual shift fixed: RootSIFT can otherwise register it away.
+    result = analyze(before, after, homography=np.eye(3),
+                     params=Params(working_long_side=640, nuisance_mask=False))
     without_tolerance = analyze(
-        before, after, params=Params(working_long_side=640, robust_search_radius=0)
+        before, after, homography=np.eye(3),
+        params=Params(working_long_side=640, robust_search_radius=0, nuisance_mask=False)
     )
 
     assert without_tolerance.regions
@@ -153,7 +157,9 @@ def test_robust_keeps_a_real_square_after_global_darkening():
     changed = paste_square(before, 130, 90, 60, (53, 165, 215))
     after = adjust_brightness(changed, offset=-50)
 
-    result = analyze(before, after, homography=np.eye(3), params=Params(working_long_side=320))
+    # Isolate photometric correction from random green synthetic texture.
+    result = analyze(before, after, homography=np.eye(3),
+                     params=Params(working_long_side=320, nuisance_mask=False))
 
     assert len(result.regions) == 1
     np.testing.assert_allclose(result.regions[0].bbox, (130, 90, 60, 60), atol=3)

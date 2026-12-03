@@ -115,8 +115,13 @@ result = analyze(before, after, variant=variant, detector=detector,
 aligned_after = _original_aligned_after(after, before.shape, result)
 
 # Registration results
+show_regions = True
 if result.low_confidence:
-    st.warning("Low Confidence: Registration is weak. Review the alignment and Change Regions.")
+    if result.registration.inlier_count == 0:
+        st.warning("Low Confidence: these photographs could not be aligned (no plausible Registration found).")
+    else:
+        st.warning("Low Confidence: Registration is too weak for the Change Regions to be trusted.")
+    show_regions = st.toggle("Show Change Regions anyway", value=False)
 if result.registration is not None:
     quality = result.registration
     count_column, ratio_column, overlap_column = st.columns(3)
@@ -145,7 +150,7 @@ if st.toggle("Show Suppressed Regions", value=False):
         label_y = max(text_height, min(y - 4, height - baseline - 1))
         cv2.putText(overlay, label, (label_x, label_y), font, font_scale, (128, 128, 128), 1, cv2.LINE_AA)
 rows = []
-for rank, region in enumerate(result.regions, start=1):
+for rank, region in enumerate(result.regions if show_regions else [], start=1):
     x, y, box_width, box_height = map_bbox(region.bbox, result.scale, original_size=(width, height))
     right = min(width - 1, x + max(1, box_width) - 1)
     bottom = min(height - 1, y + max(1, box_height) - 1)
@@ -169,6 +174,8 @@ else:
     columns[2].image(dataset_pair.gt.astype(np.uint8) * 255, caption="Ground truth", width="stretch")
     _show_dataset_scores(result, dataset_pair)
 
+if not show_regions:
+    st.stop()
 st.subheader("Change Regions")
 if rows:
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
